@@ -1,0 +1,49 @@
+# nav2-reader
+
+This reader was produced from Ghidra sources of the NavCore 9.884 map format.
+
+## What is implemented
+
+### Nav2 map primitives
+
+| Header | Contents |
+|---|---|
+| `TBytes.hpp` | `TBytes` byte buffer, `ReadFile`, little-endian helpers (`U16Le`, `U32Le`, `S32Le`), `HexPreview`. |
+| `CBitReader32.hpp` | LSB-first bit reader over 32-bit little-endian words (`NextBits`, `Align`, `Skip`). |
+| `CHuffman.hpp` | `CHuffmanTree`, `CDictionaryDecoder`, `THuffmanHeader`, `ReadHuffmanHeader`, `DecodeHuffmanString`, `DecodeHuffmanTdes`. |
+| `TMapInfo.hpp` | Parsed `mapinfo.dat` header (`TMapInfo`, counter groups, `ParseMapInfo`). |
+| `CPna.hpp` | `.pna` metadata file (`CPna`, `Parse`, `FromFile`, id/product/version/build/map id). |
+| `TOv2.hpp` | TomTom OV2 POI/camera records (`TOv2Record`, `TOv2File`, `ParseOv2`). |
+| `CMapDirectory.hpp` | Map directory inventory (`TFileKind`, `TFileEntry`, `TVehicleProfile`, `TMapMetadata`, `KnownMapFiles`, `Load`). |
+| `CData.hpp` | Map data reader: locates the node page descriptor table in the decrypted `.meta`, decodes node records from `cnode.dat` (`TNodeRec`, `GetNode`). |
+| `CNameFile.hpp` | Name layer (`cname.dat`): locates the map header, name page base/size table, name Huffman tree and data base in the `.meta` (`TNameFileInfo`, `TNameFileLayout`, `Locate`), and decodes names (`NameFileBitPosition`, `ReadNameData`, `ReadName`, `GetNameIDList`, `DecodeNameId`). |
+| `CLineFile.hpp` | Road graph layer (`cline.dat`): locates the count/delta Huffman trees from the contiguous tree block read by `ReadHuffmanTrees` and the average line bits per page (`TLineFileInfo`, `Locate`), computes `LineFileBitPosition`, decodes the outgoing line list (`GetUptoIDs`, `GetLineNr`) and the leading line attributes (`GetLineProperties`: road class, flags, name reference, speed codes). |
+| `CMapInfo.hpp` | `mapinfo.dat` header (`STREET` magic, version, bounding box, flags). |
+| `CTablesFile.hpp` | `tables.dat` header (declared size, four section offsets, field widths). |
+| `CPoiFile.hpp` | `poi.dat` header (`POIS` magic, version, format, record stream offset). |
+| `CTimeZoneTable.hpp` | Country/timezone table at the start of the decrypted `.meta` (`CTimeZoneTable::Parse`). |
+| `COsalText.hpp` | OSAL text encoding (`EncodeUnicode`, `DecodeUnicode`, `DoConvertTo16`). |
+
+### DRM and crypto
+
+| Header | Contents |
+|---|---|
+| `CBlowFish.hpp` | Blowfish ECB core with standard key schedule, `Encode`/`Decode`, one-shot `Encrypt`/`Decrypt`. |
+| `CBlowFishCBC.hpp` | CBC layered on `CBlowFish` (`Decode`, `Decrypt`). |
+| `CBlowfish.hpp` | libtomcrypt-style CFB-64 wrapper with big-endian Blowfish words. |
+| `CDecryptStrategy.hpp` | File/resource decryption dispatcher: running-XOR, Blowfish-CBC, word-reversed Blowfish, TTS base-95 codec and BifPassword. |
+| `CEncryptionInfoMap.hpp` | Fixed 24-entry LRU map of encryption metadata. |
+| `CMetaFile.hpp` | Decodes a `.meta` payload with its 16-byte meta code (CBlowfish CFB-64). |
+| `CRSA.hpp` | RSA public-key wrapper (`SetPublicKey`, `Encrypt`, `Verify`, `PublicDecrypt`); OpenSSL backend. |
+| `CDRM.hpp` | DRM engine: embedded public-key tables, content and certificate loading, signature verification, revocation list, encryption-parameter cache. |
+| `CDRMFileProvider.hpp` | Local file-system callbacks for `CDRM`; opens a protected file and derives its content info. |
+| `CDRMManager.hpp` | Platform DRM facade: certificates, device/machine/media ids, protected file construction. |
+| `CSessionKey.hpp` | TT Plus service session keys. |
+| `CTripEncryptionStrategy.hpp` | Trip encryption hierarchy (base strategy). |
+| `CTripEncryptionBlowFish.hpp` | Blowfish-based trip encryption. |
+| `CTripEncryptionBlowFishRSA.hpp` | Trip encryption with RSA-exported keys. |
+| `RProtectedGameFile.hpp` | Read-only DRM-protected file with a 1 KiB decrypted block cache. |
+
+The embedded RSA public-key tables live in `src/drm_public_keys.inc`. They
+are decrypted once at runtime with `CBlowfish`; afterwards every entry is a
+DER public key.
