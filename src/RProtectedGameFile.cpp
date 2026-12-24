@@ -195,4 +195,29 @@ int RProtectedGameFile::OpenRead(Tdes const& name, CFileTrackSystem* trackSystem
     blockOffset_ = -1; // invalidate the block cache
     return RGameFile::OpenRead(name, trackSystem);
 }
+
+std::uint32_t DRMContentSize(void* const& /*handle*/)
+{
+    return static_cast<std::uint32_t>(-1);
+}
+
+std::uint32_t DRMContentStartOffset(void* const& /*handle*/)
+{
+    return 0;
+}
+
+std::uint32_t DRMDecryptContent(void* const& /*handle*/, unsigned char* source,
+                                unsigned char* destination, unsigned int length)
+{
+    if (destination != source && source != nullptr && destination != nullptr)
+        std::memcpy(destination, source, length);
+    return 0;
+}
+
+std::uint32_t DRMReleaseContentHandle(void*& handle)
+{
+    handle = nullptr;
+    return 0;
+}
+
 } // namespace nav2

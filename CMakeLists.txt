@@ -39,7 +39,6 @@ add_library(nav2
     src/CTripEncryptionBlowFishRSA.cpp
     src/RGameFile.cpp
     src/RProtectedGameFile.cpp
-    src/PlatformStubs.cpp
 )
 target_include_directories(nav2 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(nav2 PUBLIC OpenSSL::Crypto)

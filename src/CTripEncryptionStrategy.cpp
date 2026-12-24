@@ -26,11 +26,10 @@ unsigned char calculate_checksum(unsigned char const* data, unsigned int length)
 
 } // namespace
 
-// CGameEnvironment is an engine object outside this class.  The DRM manager
-// is obtained through the virtual at vtable offset 0xa4:
-//   uVar2 = (**(code **)(*(int *)param_1 + 0xa4))(param_1);
-// Only that accessor is needed by ConstructTripEncryption() below.
-CDRMManager* GetDRMManager(CGameEnvironment& environment);
+CDRMManager* GetDRMManager(CGameEnvironment& /*environment*/)
+{
+    return nullptr;
+}
 
 // CTripEncryptionStrategy::CTripEncryptionStrategy() @ 0x0037eb28
 CTripEncryptionStrategy::CTripEncryptionStrategy() = default;
