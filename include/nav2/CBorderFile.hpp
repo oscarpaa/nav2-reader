@@ -1,6 +1,7 @@
 // CBorderFile.hpp - reader for borders.dat.
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -11,9 +12,7 @@ namespace nav2 {
 
 /// One 12-byte record from a borders.dat block.
 struct TBorderRecord {
-    std::uint32_t field00 = 0;
-    std::uint32_t field04 = 0;
-    std::uint32_t field08 = 0;
+    std::array<std::uint32_t, 3> values{};
 };
 
 /// A parsed size-prefixed block from a borders.dat file.

@@ -1,6 +1,7 @@
 // CHouseNumberFile.hpp - reader for housenrs.dat.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -10,14 +11,7 @@ namespace nav2 {
 
 /// Header of a housenrs.dat file.
 struct THouseNumberHeader {
-    std::uint32_t field00 = 0;
-    std::uint32_t field04 = 0;
-    std::uint32_t field08 = 0;
-    std::uint32_t field0c = 0;
-    std::uint32_t field10 = 0;
-    std::uint32_t field14 = 0;
-    std::uint32_t field18 = 0;
-    std::uint32_t field1c = 0;
+    std::array<std::uint32_t, 8> values{};
 };
 
 /// Provides access to the contents of housenrs.dat.

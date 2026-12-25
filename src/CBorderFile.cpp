@@ -16,9 +16,8 @@ std::vector<TBorderRecord> ParseRecords(TBytes const& data)
     records.reserve(data.size() / recordSize);
     for (std::size_t offset = 0; offset + recordSize <= data.size(); offset += recordSize) {
         TBorderRecord record;
-        record.field00 = U32Le(data.data() + offset + 0);
-        record.field04 = U32Le(data.data() + offset + 4);
-        record.field08 = U32Le(data.data() + offset + 8);
+        for (std::size_t i = 0; i < record.values.size(); ++i)
+            record.values[i] = U32Le(data.data() + offset + i * 4);
         records.push_back(record);
     }
     return records;
