@@ -9,6 +9,7 @@
 //
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -53,6 +54,7 @@ struct TLineFileInfo {
     CHuffmanTree laneSecondaryTree;
     CHuffmanTree laneCountTree;
     CHuffmanTree laneArrowFlagsTree;
+    std::array<CHuffmanTree, 48> trees{}; ///< all line-file Huffman trees
     unsigned int shapeDeltaWidth = 0;
     unsigned int laneArrowExtraBits = 0;
     unsigned int speedCodeCount = 0; ///< number of speed codes per line

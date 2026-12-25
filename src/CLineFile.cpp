@@ -259,6 +259,14 @@ bool CLineFile::GetLineProperties(TNodeRec const& node,
             properties.speedCodes[s] =
                 (s == 0 && speedCode == 0x100u) ? info_.speedTree.Decode(reader) : speedCode;
         }
+        // Traffic extension (flag 0x20): not present in reference maps.
+        if ((properties.flags & 0x20u) != 0)
+            return false;
+        // Line restrictions (flag 0x1000): not present in reference maps.
+        if ((properties.flags & 0x1000u) != 0)
+            return false;
+        // Extra line attributes: not enabled for reference maps.
+        // Name and route ids are stored for lines with targetId <= node.id.
         if (ends[i].targetId <= node.id) {
             (void)reader.NextBits(info_.nameIdWidth); // name id
             std::uint32_t const routePresent = reader.NextBits(1);
@@ -269,6 +277,8 @@ bool CLineFile::GetLineProperties(TNodeRec const& node,
         properties.backward = ends[i].backward;
         out.push_back(properties);
     }
+    // Post-loop bit.
+    (void)reader.NextBits(1);
     if (endBit)
         *endBit = static_cast<std::int64_t>(reader.BitPosition());
     return true;
@@ -453,6 +463,8 @@ TLineFileInfo CLineFile::Locate(TBytes const& meta, CData const& data,
     info.nameRefTree = trees[3].tree;
     if (trees.size() > 12)
         info.shapeDeltaTree = trees[12].tree;
+    for (std::size_t i = 0; i < trees.size() && i < info.trees.size(); ++i)
+        info.trees[i] = trees[i].tree;
     info.nameRefEscapeBits = LoadU32(meta, 0x1c);
     std::uint32_t const deltaMax =
         deltaTree.leaves.empty()
