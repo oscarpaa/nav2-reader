@@ -90,10 +90,31 @@ void CData::LocateDescriptorTable()
                     + static_cast<std::uint64_t>(kDescriptorSize) * pages
                 > meta_.size())
                 continue;
-            if (pages > bestPages) {
+
+            std::uint64_t const maxBit =
+                static_cast<std::uint64_t>(cnode_.size()) * 8;
+            std::uint32_t prevBase = 0;
+            bool sane = true;
+            std::uint32_t validPages = 0;
+            for (std::uint32_t p = 0; p < pages && sane; ++p) {
+                std::size_t const pos = offset + kDescriptorSize * p;
+                std::uint32_t const baseBit = LoadU32(meta_, pos + 4);
+                if (baseBit < prevBase || static_cast<std::uint64_t>(baseBit) > maxBit) {
+                    sane = false;
+                    break;
+                }
+                prevBase = baseBit;
+                ++validPages;
+            }
+            if (validPages == 0)
+                continue;
+            std::uint32_t const candidatePages = sane ? pages : validPages;
+            std::uint32_t const candidateNodes =
+                std::min(nodes, candidatePages << shift);
+            if (candidatePages > bestPages) {
                 bestOffset = offset;
-                bestPages = pages;
-                bestNodes = nodes;
+                bestPages = candidatePages;
+                bestNodes = candidateNodes;
                 bestShift = shift;
             }
             break;
