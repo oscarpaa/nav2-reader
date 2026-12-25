@@ -2,9 +2,9 @@
 
 ## Route number payload width unknown for self-reference lines
 - **Area:** `CLineFile::GetLineProperties` / `CLineFile::GetLaneInformation`
-- **Symptom:** Nodes containing a self-reference line with a route number payload cannot be fully parsed by the lane-information record walk.
+- **Symptom:** Self-reference line records with a route number payload may be parsed incorrectly when the payload is non-empty.
 - **Cause:** The route number payload width is not known.
-- **Impact:** `GetLaneInformation` returns `false` for affected nodes (safe failure, no desync).
+- **Impact:** Potential bitstream desynchronization for affected nodes when a route number payload is present.
 
 ## Shape point sections not decoded
 - **Area:** `CLineFile::GetLaneInformation`
