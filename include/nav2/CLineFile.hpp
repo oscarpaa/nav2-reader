@@ -46,9 +46,10 @@ struct TLineFileInfo {
     CHuffmanTree flagsTree;   ///< CData+0x39d8, tree #2
     CHuffmanTree nameRefTree; ///< CData+0x39dc, tree #3
     CHuffmanTree speedTree;   ///< CData+0x3a44 (speed code tree)
+    CHuffmanTree shapeDeltaTree; ///< tree #12
     unsigned int speedCodeCount = 0; ///< number of speed codes per line
     unsigned int nameRefEscapeBits = 0; ///< CData+0x3668
-    unsigned int nameIdWidth = 0;        ///< bit width for name id records
+    unsigned int nameIdWidth = 1;        ///< bit width for name id records
     unsigned int routeNumberWidth = 0;   ///< bit width for route number records
     std::size_t countTreeOffset = 0;
     std::size_t deltaTreeOffset = 0;

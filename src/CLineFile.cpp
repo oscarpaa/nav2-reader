@@ -260,8 +260,10 @@ bool CLineFile::GetLineProperties(TNodeRec const& node,
                 (s == 0 && speedCode == 0x100u) ? info_.speedTree.Decode(reader) : speedCode;
         }
         if (ends[i].targetId <= node.id) {
-            (void)reader.NextBits(1); // name id
-            (void)reader.NextBits(1); // route number presence
+            (void)reader.NextBits(info_.nameIdWidth); // name id
+            std::uint32_t const routePresent = reader.NextBits(1);
+            if (routePresent != 0 && info_.routeNumberWidth > 0)
+                (void)reader.NextBits(info_.routeNumberWidth);
         }
         properties.targetId = ends[i].targetId;
         properties.backward = ends[i].backward;
@@ -333,8 +335,10 @@ bool CLineFile::GetLaneInformation(TNodeRec const& node,
         if ((flags & 0x1000u) != 0)
             return false;
         if (ends[i].targetId <= node.id) {
-            (void)reader.NextBits(1); // name id
-            (void)reader.NextBits(1); // route number presence
+            (void)reader.NextBits(info_.nameIdWidth); // name id
+            std::uint32_t const routePresent = reader.NextBits(1);
+            if (routePresent != 0 && info_.routeNumberWidth > 0)
+                (void)reader.NextBits(info_.routeNumberWidth);
         }
     }
 
@@ -382,6 +386,8 @@ TLineFileInfo CLineFile::Locate(TBytes const& meta, CData const& data,
     info.classTree = trees[1].tree;
     info.flagsTree = trees[2].tree;
     info.nameRefTree = trees[3].tree;
+    if (trees.size() > 12)
+        info.shapeDeltaTree = trees[12].tree;
     info.nameRefEscapeBits = LoadU32(meta, 0x1c);
     std::uint32_t const deltaMax =
         deltaTree.leaves.empty()
