@@ -3,35 +3,26 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "nav2/TBytes.hpp"
 
 namespace nav2 {
 
-/// Header of a profiles.dat file.
-struct TProfilesHeader {
-    std::uint32_t field00 = 0;
-    std::uint32_t field04 = 0;
-    std::uint32_t field08 = 0;
-    std::uint32_t field0c = 0;
-    std::uint32_t field10 = 0;
-    std::uint32_t field14 = 0;
-};
-
-/// Parses the header of a profiles.dat file.
+/// Parsed contents of a profiles.dat file.
 class CProfilesFile {
 public:
     static CProfilesFile FromBuffer(TBytes const& data);
     static CProfilesFile FromFile(std::string const& path);
 
     bool Valid() const { return valid_; }
-    TProfilesHeader const& Header() const { return header_; }
-    TBytes const& Data() const { return data_; }
+    std::uint32_t Version() const { return version_; }
+    std::vector<std::uint32_t> const& Values() const { return values_; }
 
 private:
     bool valid_ = false;
-    TProfilesHeader header_;
-    TBytes data_;
+    std::uint32_t version_ = 0;
+    std::vector<std::uint32_t> values_;
 };
 
 } // namespace nav2

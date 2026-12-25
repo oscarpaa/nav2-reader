@@ -40,8 +40,6 @@ CFaceFile CFaceFile::FromBuffer(TBytes const& data)
     file.declaredDataSize_ = file.header_.words[0x68 / 4];
     std::size_t offset = TFaceHeader::kSize;
     file.postTreeOffset_ = offset;
-    file.payload_.assign(data.begin() + static_cast<std::ptrdiff_t>(offset),
-                         data.end());
 
     // Parse embedded Huffman trees at the start of the payload when present.
     std::size_t j = offset;
@@ -59,8 +57,6 @@ CFaceFile CFaceFile::FromBuffer(TBytes const& data)
     if (found.size() >= 2) {
         file.trees_ = std::move(found);
         file.postTreeOffset_ = j;
-        file.payload_.assign(data.begin() + static_cast<std::ptrdiff_t>(file.postTreeOffset_),
-                             data.end());
     }
 
     file.valid_ = true;

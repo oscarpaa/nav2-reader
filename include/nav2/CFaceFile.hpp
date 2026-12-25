@@ -37,14 +37,12 @@ public:
     std::uint32_t DeclaredDataSize() const { return declaredDataSize_; }
     std::vector<TFaceTree> const& Trees() const { return trees_; }
     std::size_t PostTreeOffset() const { return postTreeOffset_; }
-    TBytes const& Payload() const { return payload_; }
 
 private:
     bool valid_ = false;
     std::uint32_t declaredDataSize_ = 0;
     std::size_t postTreeOffset_ = 0;
     TFaceHeader header_;
-    TBytes payload_;
     std::vector<TFaceTree> trees_;
 };
 

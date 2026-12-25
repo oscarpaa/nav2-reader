@@ -8,26 +8,24 @@ namespace nav2 {
 CCrPoiFile CCrPoiFile::FromBuffer(TBytes const& data)
 {
     CCrPoiFile file;
-    if (data.size() < TCrPoiHeader::kMinSize)
+    if (data.size() < 16)
         return file;
 
-    file.header_.field00 = U32Le(data.data() + 0x00);
-    file.header_.field04 = U32Le(data.data() + 0x04);
-    file.header_.field08 = U32Le(data.data() + 0x08);
-    file.header_.field0c = U32Le(data.data() + 0x0c);
-    file.header_.field10 = U32Le(data.data() + 0x10);
-    file.header_.field14 = U32Le(data.data() + 0x14);
-
-    // Collect leading u32 values that look like in-file offsets.
-    for (std::size_t offset = 0; offset + 4 <= data.size() && offset < 256; offset += 4) {
+    // Leading u32 values form an offset table while they are in-file offsets.
+    std::uint32_t previous = 0;
+    for (std::size_t offset = 0; offset + 4 <= data.size() && file.offsets_.size() < 256; offset += 4) {
         std::uint32_t const value = U32Le(data.data() + offset);
         if (value > data.size())
             break;
-        file.sectionOffsets_.push_back(value);
+        if (!file.offsets_.empty() && value < previous)
+            break;
+        file.offsets_.push_back(value);
+        previous = value;
+        if (file.offsets_.size() >= 2 && value == 0)
+            break;
     }
 
-    file.data_ = data;
-    file.valid_ = true;
+    file.valid_ = !file.offsets_.empty();
     return file;
 }
 

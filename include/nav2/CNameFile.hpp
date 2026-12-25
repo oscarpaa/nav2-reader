@@ -95,7 +95,6 @@ public:
 
     bool Valid() const { return valid_; }
 
-    TBytes const& Data() const { return nameFile_; }
     TNameFileInfo const& Info() const { return info_; }
 
     /// CData::NameFileBitPosition(int) @ 0x838560.

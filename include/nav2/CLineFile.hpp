@@ -92,7 +92,6 @@ public:
 
     bool Valid() const { return valid_; }
     TLineFileInfo const& Info() const { return info_; }
-    TBytes const& Data() const { return cline_; }
 
     /// CData::LineFileBitPosition(TNodeRec const&) @ 0x83a970.
     std::int64_t LineFileBitPosition(TNodeRec const& node) const;
