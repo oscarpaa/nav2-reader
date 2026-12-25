@@ -65,7 +65,7 @@ CHouseNumberFile CHouseNumberFile::FromBuffer(TBytes const& data)
     if (offset > data.size())
         return file;
 
-    // Locate the 6-tree sequence used by house number decoding.
+    // Name table (UTF-16LE null-terminated strings) before the tree block.
     std::size_t treeOffset = 0;
     bool found = false;
     std::size_t scanStart = offset;
@@ -81,6 +81,28 @@ CHouseNumberFile CHouseNumberFile::FromBuffer(TBytes const& data)
     }
     if (!found)
         return file;
+
+    // Decode name strings between offset and treeOffset.
+    std::size_t n = offset;
+    while (n + 1 < treeOffset) {
+        std::string name;
+        bool any = false;
+        while (n + 1 < treeOffset) {
+            std::uint16_t const ch = static_cast<std::uint16_t>(data[n] | (static_cast<std::uint16_t>(data[n + 1]) << 8));
+            n += 2;
+            if (ch == 0)
+                break;
+            any = true;
+            if (ch < 0x80)
+                name.push_back(static_cast<char>(ch));
+            else
+                name.push_back('?');
+        }
+        if (any)
+            file.names_.push_back(name);
+        if (file.names_.size() >= file.header_.field0c && file.header_.field0c != 0)
+            break;
+    }
 
     offset = treeOffset;
     if (!ReadTreeAt(data, offset, file.trees_.tree0)) return file;
