@@ -47,6 +47,14 @@ struct TLineFileInfo {
     CHuffmanTree nameRefTree; ///< CData+0x39dc, tree #3
     CHuffmanTree speedTree;   ///< CData+0x3a44 (speed code tree)
     CHuffmanTree shapeDeltaTree; ///< tree #12
+    CHuffmanTree shapeCountTree;
+    CHuffmanTree laneSignTree;
+    CHuffmanTree lanePrimaryTree;
+    CHuffmanTree laneSecondaryTree;
+    CHuffmanTree laneCountTree;
+    CHuffmanTree laneArrowFlagsTree;
+    unsigned int shapeDeltaWidth = 0;
+    unsigned int laneArrowExtraBits = 0;
     unsigned int speedCodeCount = 0; ///< number of speed codes per line
     unsigned int nameRefEscapeBits = 0; ///< CData+0x3668
     unsigned int nameIdWidth = 1;        ///< bit width for name id records

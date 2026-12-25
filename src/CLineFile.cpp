@@ -342,18 +342,83 @@ bool CLineFile::GetLaneInformation(TNodeRec const& node,
         }
     }
 
-    bool hasShapeOrLane = false;
-    for (std::size_t i = 0; i < ends.size(); ++i) {
-        if ((flagsByLine[i] & 0x40u) != 0 || (flagsByLine[i] & 0x2000u) != 0) {
-            hasShapeOrLane = true;
-            break;
-        }
-    }
-    if (hasShapeOrLane)
-        return false;
-
     // Post-loop bit.
     (void)reader.NextBits(1);
+
+    // Shape points.
+    for (std::size_t i = 0; i < ends.size(); ++i) {
+        if ((flagsByLine[i] & 0x40u) == 0)
+            continue;
+        if (ends[i].targetId > node.id)
+            continue;
+        if (info_.shapeCountTree.NodeCount() == 0
+            || info_.shapeDeltaTree.NodeCount() == 0
+            || info_.shapeDeltaWidth == 0) {
+            return false;
+        }
+        std::uint32_t const pointCount = info_.shapeCountTree.Decode(reader);
+        for (std::uint32_t p = 0; p < pointCount; ++p) {
+            (void)reader.NextBits(1);
+            std::uint32_t v = info_.shapeDeltaTree.Decode(reader);
+            if (v == info_.deltaEscape)
+                (void)reader.NextBits(info_.shapeDeltaWidth);
+            (void)reader.NextBits(1);
+            v = info_.shapeDeltaTree.Decode(reader);
+            if (v == info_.deltaEscape)
+                (void)reader.NextBits(info_.shapeDeltaWidth);
+        }
+    }
+
+    // Lane guidance information.
+    for (std::size_t i = 0; i < ends.size(); ++i) {
+        if ((flagsByLine[i] & 0x2000u) == 0)
+            continue;
+        if (ends[i].targetId > node.id)
+            continue;
+        if (info_.laneSignTree.NodeCount() == 0
+            || info_.lanePrimaryTree.NodeCount() == 0
+            || info_.laneCountTree.NodeCount() == 0
+            || info_.laneSecondaryTree.NodeCount() == 0
+            || info_.laneArrowFlagsTree.NodeCount() == 0) {
+            return false;
+        }
+        TLaneInformation lane;
+        std::uint32_t const sign1 = info_.laneSignTree.Decode(reader);
+        std::uint32_t const sign2 = info_.laneSignTree.Decode(reader);
+        std::uint32_t count = info_.laneCountTree.Decode(reader);
+        if (count > TLaneInformation::kMaxEntries)
+            count = TLaneInformation::kMaxEntries;
+        lane.entryCount = count;
+        for (std::uint32_t e = 0; e < count; ++e) {
+            TLaneInfoEntry& entry = lane.entries[e];
+            entry.primaryId = static_cast<std::int32_t>(info_.lanePrimaryTree.Decode(reader)) - 1;
+            if (e + 1 < count)
+                entry.secondaryId = static_cast<std::int32_t>(info_.laneSecondaryTree.Decode(reader)) - 1;
+            std::uint32_t const subCount = info_.laneCountTree.Decode(reader);
+            entry.subEntryCount = static_cast<std::uint8_t>(
+                std::min<std::uint32_t>(subCount, TLaneInfoEntry::kMaxSubEntries));
+            for (std::uint32_t s = 0; s < entry.subEntryCount; ++s) {
+                TLaneSubEntry& sub = entry.subEntries[s];
+                sub.arrowTypeMask = info_.laneArrowFlagsTree.Decode(reader);
+                sub.arrowCount = static_cast<std::uint8_t>(
+                    std::min<std::uint32_t>(info_.laneCountTree.Decode(reader), TLaneSubEntry::kMaxArrows));
+                sub.highlighted = reader.NextBits(1) != 0;
+                for (std::uint8_t a = 0; a < sub.arrowCount; ++a) {
+                    std::uint32_t arrow = reader.NextBits(2);
+                    if (arrow == 3 && info_.laneArrowExtraBits > 0)
+                        arrow = 3 + reader.NextBits(info_.laneArrowExtraBits);
+                    sub.arrows[a] = static_cast<std::uint8_t>(arrow);
+                }
+            }
+            entry.signPostId = static_cast<std::int16_t>(sign1) - 1;
+            entry.signPostId2 = static_cast<std::int16_t>(sign2) - 1;
+        }
+        lane.valid = true;
+        if (i == lineIndex) {
+            out = lane;
+            return true;
+        }
+    }
 
     out.valid = true;
     out.entryCount = 0;
