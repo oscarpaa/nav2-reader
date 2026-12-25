@@ -22,7 +22,7 @@ namespace nav2 {
 
 /// One outgoing line from a node.
 struct TLineEnd {
-    bool backward = false;       ///< true: target = node - delta
+    bool backward = false;       ///< direction bit of the line entry
     std::uint32_t delta = 0;     ///< node-id difference to the other end
     std::uint32_t targetId = 0;  ///< resolved end-node id
 };
