@@ -295,7 +295,7 @@ TLineFileInfo CLineFile::Locate(TBytes const& meta, CData const& data,
 
     info.shift = data.Shift();
     info.mask = data.Mask();
-    info.rawDeltaBits = LoadU32(meta, 0x24);
+    info.rawDeltaBits = LoadU32(meta, 0x04);
     info.deltaEscape = kDefaultDeltaEscape;
     if (info.shift == 0 || info.rawDeltaBits < 1 || info.rawDeltaBits > 32)
         return info;

@@ -28,27 +28,10 @@ public:
     static constexpr double kOriginX = 92700.0;   ///< map X at longitude 0
     static constexpr double kOriginY = -412350.0; ///< map Y at latitude 0
 
-    static TGeoPoint ToGeo(TMapPoint point)
-    {
-        return {(point.x - kOriginX) / kUnitsPerDegree,
-                (point.y - kOriginY) / kUnitsPerDegree};
-    }
-
-    static TGeoPoint ToGeo(std::int32_t x, std::int32_t y)
-    {
-        return ToGeo(TMapPoint{x, y});
-    }
-
-    static TMapPoint FromGeo(double longitude, double latitude)
-    {
-        return {static_cast<std::int32_t>(kOriginX + longitude * kUnitsPerDegree),
-                static_cast<std::int32_t>(kOriginY + latitude * kUnitsPerDegree)};
-    }
-
-    static TMapPoint FromGeo(TGeoPoint point)
-    {
-        return FromGeo(point.longitude, point.latitude);
-    }
+    static TGeoPoint ToGeo(TMapPoint point);
+    static TGeoPoint ToGeo(std::int32_t x, std::int32_t y);
+    static TMapPoint FromGeo(double longitude, double latitude);
+    static TMapPoint FromGeo(TGeoPoint point);
 };
 
 } // namespace nav2

@@ -19,6 +19,7 @@ add_library(nav2
     src/CData.cpp
     src/CNameFile.cpp
     src/CLineFile.cpp
+    src/CGeoProjection.cpp
     src/CMapGeometry.cpp
     src/CMapInfo.cpp
     src/CTablesFile.cpp

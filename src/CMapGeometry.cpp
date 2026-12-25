@@ -1,6 +1,9 @@
 // CMapGeometry.cpp - high-level road geometry reader.
 #include "nav2/CMapGeometry.hpp"
 
+#include <set>
+#include <utility>
+
 namespace nav2 {
 
 CMapGeometry::CMapGeometry(TBytes meta, TBytes cnode, TBytes cline)
@@ -36,6 +39,15 @@ bool CMapGeometry::GetNodeSegments(std::uint32_t nodeId,
     TGeoPoint const from = CGeoProjection::ToGeo(node.field04, node.field08);
     out.reserve(properties.size());
     for (TLineProperties const& line : properties) {
+        bool duplicate = false;
+        for (TRoadSegment const& existing : out) {
+            if (existing.toNode == line.targetId) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (duplicate)
+            continue;
         TNodeRec target;
         if (!data_.GetNode(line.targetId, target))
             continue;
@@ -58,14 +70,32 @@ void CMapGeometry::ForEachSegment(
 {
     if (!Valid() || !visitor)
         return;
+    std::set<std::pair<std::uint32_t, std::uint32_t>> seen;
     std::vector<TRoadSegment> segments;
     for (std::uint32_t nodeId = 0; nodeId < data_.NodeCount(); ++nodeId) {
         if (!GetNodeSegments(nodeId, segments))
             continue;
         for (TRoadSegment const& segment : segments) {
-            if (segment.fromNode > segment.toNode)
+            std::uint32_t from = segment.fromNode;
+            std::uint32_t to = segment.toNode;
+            if (from > to)
+                std::swap(from, to);
+            if (from == to || !seen.insert({from, to}).second)
                 continue;
-            if (!visitor(segment))
+            TGeoPoint fromGeo;
+            TGeoPoint toGeo;
+            if (!GetNodeGeo(from, fromGeo) || !GetNodeGeo(to, toGeo))
+                continue;
+            TRoadSegment oriented;
+            oriented.from = fromGeo;
+            oriented.to = toGeo;
+            oriented.fromNode = from;
+            oriented.toNode = to;
+            oriented.roadClass = segment.roadClass;
+            oriented.subClass = segment.subClass;
+            oriented.flags = segment.flags;
+            oriented.nameRef = segment.nameRef;
+            if (!visitor(oriented))
                 return;
         }
     }

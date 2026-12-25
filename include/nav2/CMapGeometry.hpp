@@ -45,7 +45,7 @@ public:
     bool GetNodeSegments(std::uint32_t nodeId,
                          std::vector<TRoadSegment>& out) const;
 
-    /// Visits every road segment once (fromNode <= toNode).
+    /// Visits every road segment once, oriented so fromNode <= toNode.
     /// Returning false from `visitor` stops the iteration.
     void ForEachSegment(
         std::function<bool(TRoadSegment const&)> const& visitor) const;
