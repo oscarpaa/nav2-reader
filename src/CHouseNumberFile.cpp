@@ -8,10 +8,14 @@ namespace nav2 {
 CHouseNumberFile CHouseNumberFile::FromBuffer(TBytes const& data)
 {
     CHouseNumberFile file;
-    if (data.size() < 32)
+    if (data.size() < THouseNumberHeader::kSize)
         return file;
-    for (std::size_t i = 0; i < file.header_.values.size(); ++i)
-        file.header_.values[i] = U32Le(data.data() + i * 4);
+
+    for (std::size_t i = 0; i < THouseNumberHeader::kWordCount; ++i)
+        file.header_.words[i] = U32Le(data.data() + i * 4);
+
+    file.payload_.assign(data.begin() + static_cast<std::ptrdiff_t>(THouseNumberHeader::kSize),
+                         data.end());
     file.data_ = data;
     file.valid_ = true;
     return file;
