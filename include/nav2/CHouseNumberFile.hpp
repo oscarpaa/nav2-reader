@@ -14,10 +14,17 @@ namespace nav2 {
 
 /// Header of a housenrs.dat file.
 struct THouseNumberHeader {
-    static constexpr std::size_t kSize = 32;
-    static constexpr std::size_t kWordCount = kSize / 4;
-
-    std::array<std::uint32_t, kWordCount> words{};
+    std::uint32_t field00 = 0;
+    std::uint32_t field04 = 0;
+    std::uint32_t field08 = 0;
+    std::uint32_t field0c = 0;
+    std::uint32_t field10 = 0;
+    std::uint32_t field14 = 0;
+    std::uint32_t field18 = 0;
+    std::uint32_t field1c = 0;
+    std::uint32_t field20 = 0;
+    std::uint32_t field24 = 0;
+    std::uint32_t field28 = 0;
 };
 
 /// One decoded house number range.
@@ -31,11 +38,12 @@ struct THouseNumberRange {
 
 /// Huffman trees used for house number decoding.
 struct THouseNumberTrees {
-    CHuffmanTree countTree;
-    CHuffmanTree rangeTypeTree;
-    CHuffmanTree count2Tree;
-    CHuffmanTree numberWidthTree;
-    CHuffmanTree numberWidth2Tree;
+    CHuffmanTree tree0;
+    CHuffmanTree tree1;
+    CHuffmanTree tree2;
+    CHuffmanTree tree3;
+    CHuffmanTree tree4;
+    CHuffmanTree tree5;
 };
 
 /// Provides access to the contents of housenrs.dat.
@@ -46,19 +54,20 @@ public:
 
     bool Valid() const { return valid_; }
     THouseNumberHeader const& Header() const { return header_; }
-    TBytes const& Payload() const { return payload_; }
-    TBytes const& Data() const { return data_; }
+    THouseNumberTrees const& Trees() const { return trees_; }
+    std::vector<std::string> const& Names() const { return names_; }
+    std::size_t DataBitOffset() const { return dataBitOffset_; }
 
-    /// Decodes house number ranges from a bitstream position in the payload.
     bool DecodeRanges(std::size_t byteOffset,
-                      THouseNumberTrees const& trees,
                       std::vector<THouseNumberRange>& out) const;
 
 private:
     bool valid_ = false;
     THouseNumberHeader header_;
+    THouseNumberTrees trees_;
+    std::vector<std::string> names_;
+    std::size_t dataBitOffset_ = 0;
     TBytes payload_;
-    TBytes data_;
 };
 
 } // namespace nav2
