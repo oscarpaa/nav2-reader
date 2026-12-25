@@ -1,6 +1,8 @@
 // CFaceFile.hpp - reader for faces.dat.
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -11,36 +13,9 @@ namespace nav2 {
 /// Header record stored at the start of a faces.dat file.
 struct TFaceHeader {
     static constexpr std::size_t kSize = 0x74;
+    static constexpr std::size_t kWordCount = kSize / 4;
 
-    std::uint32_t field00 = 0;
-    std::uint32_t field04 = 0;
-    std::uint32_t field08 = 0;
-    std::uint32_t field0c = 0;
-    std::uint32_t field10 = 0;
-    std::uint32_t field14 = 0;
-    std::uint32_t field18 = 0;
-    std::uint32_t field1c = 0;
-    std::uint32_t field20 = 0;
-    std::uint32_t field24 = 0;
-    std::uint32_t field28 = 0;
-    std::uint32_t field2c = 0;
-    std::uint32_t field30 = 0;
-    std::uint32_t field34 = 0;
-    std::uint32_t field38 = 0;
-    std::uint32_t field3c = 0;
-    std::uint32_t field40 = 0;
-    std::uint32_t field44 = 0;
-    std::uint32_t field48 = 0;
-    std::uint32_t field4c = 0;
-    std::uint32_t field50 = 0;
-    std::uint32_t field54 = 0;
-    std::uint32_t field58 = 0;
-    std::uint32_t field5c = 0;
-    std::uint32_t field60 = 0;
-    std::uint32_t field64 = 0;
-    std::uint32_t field68 = 0;
-    std::uint32_t field6c = 0;
-    std::uint32_t field70 = 0;
+    std::array<std::uint32_t, kWordCount> words{};
 };
 
 /// Parses the header and payload layout of a faces.dat file.
