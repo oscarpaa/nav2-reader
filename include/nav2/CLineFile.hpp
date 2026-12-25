@@ -17,6 +17,7 @@
 #include "nav2/CData.hpp"
 #include "nav2/CHuffman.hpp"
 #include "nav2/TBytes.hpp"
+#include "nav2/TLaneInformation.hpp"
 
 namespace nav2 {
 
@@ -94,6 +95,12 @@ public:
     bool GetLineProperties(TNodeRec const& node,
                            std::vector<TLineProperties>& out,
                            std::int64_t* endBit = nullptr) const;
+
+    /// Decodes lane guidance information for the line `lineIndex` of `node`.
+    /// Returns an invalid TLaneInformation when lane data is not present.
+    bool GetLaneInformation(TNodeRec const& node,
+                            std::size_t lineIndex,
+                            TLaneInformation& out) const;
 
     /// CData::GetLineNr(unsigned int, unsigned int) @ 0x83b7cc.
     /// Returns the line index from `nodeId` towards `targetId`, or kNoLine.

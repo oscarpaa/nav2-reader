@@ -285,6 +285,72 @@ std::uint32_t CLineFile::GetLineNr(std::uint32_t nodeId,
     return kNoLine;
 }
 
+bool CLineFile::GetLaneInformation(TNodeRec const& node,
+                                   std::size_t lineIndex,
+                                   TLaneInformation& out) const
+{
+    out = TLaneInformation{};
+    if (!valid_)
+        return false;
+
+    std::vector<TLineEnd> ends;
+    std::int64_t listEndBit = 0;
+    if (!GetUptoIDs(node, ends, &listEndBit))
+        return false;
+    if (lineIndex >= ends.size())
+        return false;
+
+    std::size_t const byteOffset = static_cast<std::size_t>(listEndBit >> 3);
+    if (byteOffset + 0x20 >= cline_.size())
+        return false;
+    CBitReader32 reader(cline_.data(), cline_.size(), byteOffset,
+                        static_cast<std::size_t>(listEndBit & 7));
+
+    // Decode per-line attributes (same layout as GetLineProperties).
+    std::vector<std::uint32_t> flagsByLine;
+    flagsByLine.reserve(ends.size());
+    bool needsNameRoute = false;
+    for (std::size_t i = 0; i < ends.size(); ++i) {
+        std::uint32_t const code = info_.classTree.Decode(reader);
+        std::uint32_t const roadClass = code & 0xfu;
+        std::uint32_t const flags = info_.flagsTree.Decode(reader) >> 11;
+        flagsByLine.push_back(flags);
+        if (roadClass < 9)
+            (void)reader.NextBits(3);
+        std::uint32_t const nameRef = info_.nameRefTree.Decode(reader);
+        if (nameRef == 0 && info_.nameRefEscapeBits > 0)
+            (void)reader.NextBits(info_.nameRefEscapeBits);
+        for (unsigned int s = 0; s < info_.speedCodeCount && s < 2; ++s) {
+            std::uint32_t const speedCode = info_.speedTree.Decode(reader);
+            if (s == 0 && speedCode == 0x100u)
+                (void)info_.speedTree.Decode(reader);
+        }
+        if ((flags & 0x20u) != 0)
+            return false;
+        if ((flags & 0x1000u) != 0)
+            return false;
+        if (ends[i].targetId <= node.id)
+            needsNameRoute = true;
+    }
+
+    bool hasShapeOrLane = false;
+    for (std::size_t i = 0; i < ends.size(); ++i) {
+        if ((flagsByLine[i] & 0x40u) != 0 || (flagsByLine[i] & 0x2000u) != 0) {
+            hasShapeOrLane = true;
+            break;
+        }
+    }
+    if (needsNameRoute || hasShapeOrLane)
+        return false;
+
+    // Post-loop bit.
+    (void)reader.NextBits(1);
+
+    out.valid = true;
+    out.entryCount = 0;
+    return true;
+}
+
 TLineFileInfo CLineFile::Locate(TBytes const& meta, CData const& data,
                                 TBytes const& cline)
 {
