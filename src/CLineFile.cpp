@@ -253,11 +253,17 @@ bool CLineFile::GetLineProperties(TNodeRec const& node,
         if (properties.nameRef == 0 && info_.nameRefEscapeBits > 0)
             properties.nameRef = reader.NextBits(info_.nameRefEscapeBits);
         for (unsigned int s = 0; s < info_.speedCodeCount && s < 2; ++s) {
-            std::uint32_t const code = info_.speedTree.Decode(reader);
+            std::uint32_t const speedCode = info_.speedTree.Decode(reader);
             // With CData+0x3940 == 3, a code of 0x100 is an escape that reads
             // another symbol from the same speed tree (DecodeLineSpeedData).
             properties.speedCodes[s] =
-                (s == 0 && code == 0x100u) ? info_.speedTree.Decode(reader) : code;
+                (s == 0 && speedCode == 0x100u) ? info_.speedTree.Decode(reader) : speedCode;
+        }
+        if (ends[i].targetId <= node.id) {
+            (void)reader.NextBits(1); // name id
+            std::uint32_t const routePresent = reader.NextBits(1);
+            if (routePresent != 0)
+                return false;
         }
         properties.targetId = ends[i].targetId;
         properties.backward = ends[i].backward;
@@ -309,7 +315,6 @@ bool CLineFile::GetLaneInformation(TNodeRec const& node,
     // Decode per-line attributes (same layout as GetLineProperties).
     std::vector<std::uint32_t> flagsByLine;
     flagsByLine.reserve(ends.size());
-    bool needsNameRoute = false;
     for (std::size_t i = 0; i < ends.size(); ++i) {
         std::uint32_t const code = info_.classTree.Decode(reader);
         std::uint32_t const roadClass = code & 0xfu;
@@ -329,8 +334,12 @@ bool CLineFile::GetLaneInformation(TNodeRec const& node,
             return false;
         if ((flags & 0x1000u) != 0)
             return false;
-        if (ends[i].targetId <= node.id)
-            needsNameRoute = true;
+        if (ends[i].targetId <= node.id) {
+            (void)reader.NextBits(1); // name id
+            std::uint32_t const routePresent = reader.NextBits(1);
+            if (routePresent != 0)
+                return false;
+        }
     }
 
     bool hasShapeOrLane = false;
@@ -340,7 +349,7 @@ bool CLineFile::GetLaneInformation(TNodeRec const& node,
             break;
         }
     }
-    if (needsNameRoute || hasShapeOrLane)
+    if (hasShapeOrLane)
         return false;
 
     // Post-loop bit.

@@ -48,6 +48,8 @@ struct TLineFileInfo {
     CHuffmanTree speedTree;   ///< CData+0x3a44 (speed code tree)
     unsigned int speedCodeCount = 0; ///< number of speed codes per line
     unsigned int nameRefEscapeBits = 0; ///< CData+0x3668
+    unsigned int nameIdWidth = 0;        ///< bit width for name id records
+    unsigned int routeNumberWidth = 0;   ///< bit width for route number records
     std::size_t countTreeOffset = 0;
     std::size_t deltaTreeOffset = 0;
     std::size_t speedTreeOffset = 0;
