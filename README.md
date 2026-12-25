@@ -31,6 +31,9 @@ This reader was produced from Ghidra sources of the NavCore 9.884 map format.
 | `CHouseNumberFile.hpp` | Reader for the `housenrs.dat` file header and contents. |
 | `CCrPoiFile.hpp` | Reader for the `crpoi.dat` file header and section offsets. |
 | `CPhonemeFile.hpp` | Reader for the `cphoneme.dat` file header. |
+| `CTmcCodesFile.hpp` | Reader for the `tmccodes.dat` header and value table. |
+| `CTrafficFile.hpp` | Reader for the `traffic.dat` text file. |
+| `CProfilesFile.hpp` | Reader for the `profiles.dat` file header and contents. |
 
 ### DRM and crypto
 
