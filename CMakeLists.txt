@@ -29,6 +29,9 @@ add_library(nav2
     src/CTmcCodesFile.cpp
     src/CTrafficFile.cpp
     src/CProfilesFile.cpp
+    src/CMetFile.cpp
+    src/CCityMapFile.cpp
+    src/COverviewFile.cpp
     src/CMapInfo.cpp
     src/CTablesFile.cpp
     src/CPoiFile.cpp

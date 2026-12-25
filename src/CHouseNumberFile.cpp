@@ -166,10 +166,38 @@ bool CHouseNumberFile::DecodeRanges(std::size_t byteOffset,
                 range.first = first;
                 range.last = first - last;
             }
+            if (hasAlpha) {
+                // Skip alpha template bytes: length-prefixed string encoded via tree5/bytes.
+                // Best-effort: read a small marker and bail on complex cases.
+                return false;
+            }
+            if ((v & 0x10u) != 0) {
+                // Combined range split marker; keep the decoded base range.
+            }
+        } else {
+            // List/delta encoded range.
+            std::uint32_t const itemCount = trees_.tree2.Decode(reader);
+            std::uint32_t w = trees_.tree3.Decode(reader);
+            std::uint32_t first = (w > 1) ? (reader.NextBits(static_cast<int>(w))) : 0;
+            (void)first;
             if (hasAlpha)
                 return false;
-        } else {
-            return false;
+            std::uint32_t prev = first;
+            for (std::uint32_t j = 1; j < itemCount; ++j) {
+                if (range.type == 3) {
+                    (void)reader.NextBits(1);
+                }
+                std::uint32_t dw = trees_.tree4.Decode(reader);
+                std::int32_t delta = static_cast<std::int32_t>(reader.NextBits(static_cast<int>(dw)));
+                if (!reverse)
+                    prev = static_cast<std::uint32_t>(static_cast<std::int32_t>(prev) + delta);
+                else
+                    prev = static_cast<std::uint32_t>(static_cast<std::int32_t>(prev) - delta);
+                if (hasAlpha)
+                    return false;
+            }
+            range.first = first;
+            range.last = prev;
         }
         out.push_back(range);
     }

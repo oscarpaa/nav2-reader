@@ -14,10 +14,12 @@ CFaceFile CFaceFile::FromBuffer(TBytes const& data)
     for (std::size_t i = 0; i < TFaceHeader::kWordCount; ++i)
         file.header_.words[i] = U32Le(data.data() + i * 4);
 
+    file.version_ = file.header_.words[0];
+
     std::size_t const count = (data.size() - TFaceHeader::kSize) / 4;
-    file.postHeaderWords_.reserve(count);
+    file.indexWords_.reserve(count);
     for (std::size_t offset = TFaceHeader::kSize; offset + 4 <= data.size(); offset += 4)
-        file.postHeaderWords_.push_back(U32Le(data.data() + offset));
+        file.indexWords_.push_back(U32Le(data.data() + offset));
 
     file.valid_ = true;
     return file;

@@ -11,7 +11,7 @@
 
 namespace nav2 {
 
-/// Header record stored at the start of a faces.dat file.
+/// Header record stored in a faces.dat file.
 struct TFaceHeader {
     static constexpr std::size_t kSize = 0x74;
     static constexpr std::size_t kWordCount = kSize / 4;
@@ -26,13 +26,15 @@ public:
     static CFaceFile FromFile(std::string const& path);
 
     bool Valid() const { return valid_; }
+    std::uint32_t Version() const { return version_; }
     TFaceHeader const& Header() const { return header_; }
-    std::vector<std::uint32_t> const& PostHeaderWords() const { return postHeaderWords_; }
+    std::vector<std::uint32_t> const& IndexWords() const { return indexWords_; }
 
 private:
     bool valid_ = false;
-    TFaceHeader header_;
-    std::vector<std::uint32_t> postHeaderWords_;
+    std::uint32_t version_ = 0;
+    TFaceHeader header_{};
+    std::vector<std::uint32_t> indexWords_;
 };
 
 } // namespace nav2
