@@ -24,6 +24,8 @@ add_library(nav2
     src/CBorderFile.cpp
     src/CFaceFile.cpp
     src/CHouseNumberFile.cpp
+    src/CCrPoiFile.cpp
+    src/CPhonemeFile.cpp
     src/CMapInfo.cpp
     src/CTablesFile.cpp
     src/CPoiFile.cpp

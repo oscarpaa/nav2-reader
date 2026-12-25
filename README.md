@@ -29,6 +29,8 @@ This reader was produced from Ghidra sources of the NavCore 9.884 map format.
 | `CBorderFile.hpp` | Reader for the size-prefixed block table in `borders.dat`. |
 | `CFaceFile.hpp` | Reader for the `faces.dat` file header. |
 | `CHouseNumberFile.hpp` | Reader for the `housenrs.dat` file header and contents. |
+| `CCrPoiFile.hpp` | Reader for the `crpoi.dat` file header and section offsets. |
+| `CPhonemeFile.hpp` | Reader for the `cphoneme.dat` file header. |
 
 ### DRM and crypto
 
