@@ -23,3 +23,9 @@
 - **Symptom:** Lines carrying traffic extension or restriction data cannot be fully decoded by the full-record walk.
 - **Cause:** Section layouts are not implemented.
 - **Impact:** Safe failure (`false`) when such sections are present.
+
+## Node count mismatch between header and decodable nodes
+- **Area:** `CData`
+- **Symptom:** The declared node count can be larger than the number of nodes that can be decoded contiguously.
+- **Cause:** Not yet identified.
+- **Impact:** `NodeCount()` may over-report; `GetNode()` fails for nodes beyond the decodable range.
