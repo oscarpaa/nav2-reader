@@ -261,9 +261,7 @@ bool CLineFile::GetLineProperties(TNodeRec const& node,
         }
         if (ends[i].targetId <= node.id) {
             (void)reader.NextBits(1); // name id
-            std::uint32_t const routePresent = reader.NextBits(1);
-            if (routePresent != 0)
-                return false;
+            (void)reader.NextBits(1); // route number presence
         }
         properties.targetId = ends[i].targetId;
         properties.backward = ends[i].backward;
@@ -336,9 +334,7 @@ bool CLineFile::GetLaneInformation(TNodeRec const& node,
             return false;
         if (ends[i].targetId <= node.id) {
             (void)reader.NextBits(1); // name id
-            std::uint32_t const routePresent = reader.NextBits(1);
-            if (routePresent != 0)
-                return false;
+            (void)reader.NextBits(1); // route number presence
         }
     }
 
