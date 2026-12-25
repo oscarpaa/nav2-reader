@@ -21,6 +21,9 @@ add_library(nav2
     src/CLineFile.cpp
     src/CGeoProjection.cpp
     src/CMapGeometry.cpp
+    src/CBorderFile.cpp
+    src/CFaceFile.cpp
+    src/CHouseNumberFile.cpp
     src/CMapInfo.cpp
     src/CTablesFile.cpp
     src/CPoiFile.cpp

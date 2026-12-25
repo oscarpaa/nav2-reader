@@ -26,6 +26,9 @@ This reader was produced from Ghidra sources of the NavCore 9.884 map format.
 | `CGeoProjection.hpp` | Map coordinate grid to WGS84 conversion (`TGeoPoint`, `TMapPoint`, `CGeoProjection::ToGeo`/`FromGeo`). |
 | `CMapGeometry.hpp` | High-level road geometry reader combining the node, line and projection layers (`TRoadSegment`, `CMapGeometry::GetNodeGeo`, `GetNodeSegments`, `ForEachSegment`). |
 | `TLaneInformation.hpp` | Lane guidance information types (`TLaneInformation`, `TLaneInfoEntry`, `TLaneSubEntry`). |
+| `CBorderFile.hpp` | Reader for the size-prefixed block table in `borders.dat`. |
+| `CFaceFile.hpp` | Reader for the `faces.dat` file header. |
+| `CHouseNumberFile.hpp` | Reader for the `housenrs.dat` file header and contents. |
 
 ### DRM and crypto
 
