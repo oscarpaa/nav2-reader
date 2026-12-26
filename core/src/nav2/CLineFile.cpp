@@ -133,14 +133,13 @@ void BuildPageTables(TBytes const& meta, CData const& data,
 
     for (std::uint32_t page = 0; page < pages; ++page) {
         std::size_t const position = offset + kDescriptorSize * page;
-        info.lineResiduals[page] = LoadU32(meta, position);
+        std::uint32_t const raw = LoadU32(meta, position);
+        info.lineResiduals[page] = raw;
         info.lineBitOffsets[page] =
             -static_cast<std::int32_t>(LoadU32(meta, position + 16) & 0x7ffffu);
-        std::uint32_t const nextResidual =
-            page + 1 < pages ? LoadU32(meta, position + kDescriptorSize) : 0;
-        info.pageTotalBits[page] =
-            static_cast<std::int32_t>(nextResidual - info.lineResiduals[page])
-            + static_cast<std::int32_t>(avgBitsPerPage);
+        std::uint32_t const nextRaw =
+            page + 1 < pages ? LoadU32(meta, position + kDescriptorSize) : raw + avgBitsPerPage;
+        info.pageTotalBits[page] = nextRaw - raw;
     }
 }
 
@@ -177,15 +176,12 @@ std::int64_t CLineFile::LineFileBitPosition(TNodeRec const& node) const
         return -1;
     std::uint32_t const index = node.id & info_.mask;
 
-    std::int64_t const estimated =
-        static_cast<std::int64_t>(page)
-        * static_cast<std::int32_t>(info_.avgLineBitsPerPage);
     std::int64_t const withinPage =
         (static_cast<std::int64_t>(index)
          * static_cast<std::int64_t>(static_cast<std::int32_t>(
              info_.pageTotalBits[page]))) >> info_.shift;
-    return estimated + info_.lineResiduals[page] + info_.lineBitOffsets[page]
-           + withinPage + node.field0c;
+    return static_cast<std::int64_t>(info_.lineResiduals[page])
+           + info_.lineBitOffsets[page] + withinPage + node.field0c;
 }
 
 bool CLineFile::GetUptoIDs(TNodeRec const& node,
