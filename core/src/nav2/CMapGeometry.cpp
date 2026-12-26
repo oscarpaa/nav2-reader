@@ -65,6 +65,16 @@ bool CMapGeometry::GetNodeSegments(std::uint32_t nodeId,
         segment.subClass = line.subClass;
         segment.flags = line.flags;
         segment.nameRef = line.nameRef;
+        if (!line.shapePoints.empty()) {
+            std::int32_t sx = node.field04;
+            std::int32_t sy = node.field08;
+            segment.shapePoints.reserve(line.shapePoints.size());
+            for (const auto& sp : line.shapePoints) {
+                sx += sp.dx;
+                sy += sp.dy;
+                segment.shapePoints.push_back(CGeoProjection::ToGeo(sx, sy));
+            }
+        }
         out.push_back(segment);
     }
     return true;
@@ -81,7 +91,7 @@ void CMapGeometry::ForEachSegment(
         if (!GetNodeSegments(nodeId, segments))
             continue;
         for (TRoadSegment const& segment : segments) {
-            if (segment.toNode <= nodeId)
+            if (segment.toNode >= nodeId)
                 continue;
             if (!visitor(segment))
                 return;

@@ -69,6 +69,11 @@ struct TLineFileInfo {
 
 /// Decoded line attributes following the upto list in cline.dat.
 /// Field names follow the TLineRec layout.
+struct TLineShapePoint {
+    std::int32_t dx = 0;
+    std::int32_t dy = 0;
+};
+
 struct TLineProperties {
     std::uint32_t roadClass = 0;   ///< class code & 0xf
     std::uint32_t subClass = 0;    ///< (class code >> 8) & 7
@@ -78,6 +83,7 @@ struct TLineProperties {
     std::uint32_t speedCodes[2] = {}; ///< raw speed Huffman codes
     std::uint32_t targetId = 0;    ///< other end node of the line
     bool backward = false;
+    std::vector<TLineShapePoint> shapePoints;
 };
 
 /// Reader for the line graph of one Nav2 map.

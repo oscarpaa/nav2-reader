@@ -23,6 +23,7 @@ struct TRoadSegment {
     std::uint32_t subClass = 0;
     std::uint32_t flags = 0;
     std::uint32_t nameRef = 0;
+    std::vector<TGeoPoint> shapePoints;
 };
 
 /// Combines the node, line and projection layers into a renderable road graph.

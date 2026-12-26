@@ -530,7 +530,7 @@ bool LoadSegmentCache(const std::filesystem::path& cachePath, std::vector<MapDec
         return false;
     SegmentCacheHeader h{};
     in.read(reinterpret_cast<char*>(&h), sizeof(h));
-    if (!in || std::memcmp(h.magic, "N2SEGS1", 7) != 0 || h.version != 1)
+    if (!in || std::memcmp(h.magic, "N2SEGS2", 7) != 0 || h.version != 2)
         return false;
     segments.resize(h.count);
     in.read(reinterpret_cast<char*>(segments.data()), static_cast<std::streamsize>(static_cast<std::size_t>(h.count) * sizeof(MapDecoder::SegmentData)));
@@ -547,8 +547,8 @@ void SaveSegmentCache(const std::filesystem::path& cachePath, const std::vector<
     if (!out)
         return;
     SegmentCacheHeader h{};
-    std::memcpy(h.magic, "N2SEGS1", 7);
-    h.version = 1;
+    std::memcpy(h.magic, "N2SEGS2", 7);
+    h.version = 2;
     h.count = static_cast<std::uint32_t>(segments.size());
     h.minX = minX; h.minY = minY; h.maxX = maxX; h.maxY = maxY;
     out.write(reinterpret_cast<const char*>(&h), sizeof(h));
@@ -602,22 +602,39 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
                     return count < maxSegments;
                 ++minorCount;
             }
-            const float x0 = static_cast<float>(seg.from.longitude);
-            const float y0 = static_cast<float>(seg.from.latitude);
-            const float x1 = static_cast<float>(seg.to.longitude);
-            const float y1 = static_cast<float>(seg.to.latitude);
-
-            if (x0 < -180.0f || x0 > 180.0f || x1 < -180.0f || x1 > 180.0f
-                || y0 < -90.0f || y0 > 90.0f || y1 < -90.0f || y1 > 90.0f) {
+            auto pushEdge = [&](double ax, double ay, double bx, double by) -> bool {
+                const float x0 = static_cast<float>(ax);
+                const float y0 = static_cast<float>(ay);
+                const float x1 = static_cast<float>(bx);
+                const float y1 = static_cast<float>(by);
+                if (x0 < -180.0f || x0 > 180.0f || x1 < -180.0f || x1 > 180.0f
+                    || y0 < -90.0f || y0 > 90.0f || y1 < -90.0f || y1 > 90.0f) {
+                    return true;
+                }
+                minX_ = std::min(minX_, std::min(x0, x1));
+                minY_ = std::min(minY_, std::min(y0, y1));
+                maxX_ = std::max(maxX_, std::max(x0, x1));
+                maxY_ = std::max(maxY_, std::max(y0, y1));
+                segments.push_back({x0, y0, x1, y1, static_cast<std::uint8_t>(seg.roadClass)});
+                ++count;
                 return count < maxSegments;
-            }
+            };
 
-            minX_ = std::min(minX_, std::min(x0, x1));
-            minY_ = std::min(minY_, std::min(y0, y1));
-            maxX_ = std::max(maxX_, std::max(x0, x1));
-            maxY_ = std::max(maxY_, std::max(y0, y1));
-            segments.push_back({x0, y0, x1, y1, static_cast<std::uint8_t>(seg.roadClass)});
-            ++count;
+            if (seg.shapePoints.empty()) {
+                if (!pushEdge(seg.from.longitude, seg.from.latitude, seg.to.longitude, seg.to.latitude))
+                    return false;
+            } else {
+                double px = seg.from.longitude;
+                double py = seg.from.latitude;
+                for (const auto& sp : seg.shapePoints) {
+                    if (!pushEdge(px, py, sp.longitude, sp.latitude))
+                        return false;
+                    px = sp.longitude;
+                    py = sp.latitude;
+                }
+                if (!pushEdge(px, py, seg.to.longitude, seg.to.latitude))
+                    return false;
+            }
             if ((count % 50000) == 0) {
                 BuildTiles(segments);
             }

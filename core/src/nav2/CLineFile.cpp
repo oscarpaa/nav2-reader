@@ -271,6 +271,37 @@ bool CLineFile::GetLineProperties(TNodeRec const& node,
         out.push_back(properties);
     }
     (void)reader.NextBits(1);
+
+    // Shape points (only stored for lines where targetId <= node.id).
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        if ((out[i].flags & 0x40u) == 0)
+            continue;
+        if (ends[i].targetId > node.id)
+            continue;
+        if (info_.shapeCountTree.NodeCount() == 0
+            || info_.shapeDeltaTree.NodeCount() == 0
+            || info_.shapeDeltaWidth == 0) {
+            break;
+        }
+        std::uint32_t const pointCount = info_.shapeCountTree.Decode(reader);
+        out[i].shapePoints.reserve(pointCount);
+        for (std::uint32_t p = 0; p < pointCount; ++p) {
+            bool const negX = reader.NextBits(1) != 0;
+            std::uint32_t v = info_.shapeDeltaTree.Decode(reader);
+            if (v == info_.deltaEscape)
+                v = reader.NextBits(info_.shapeDeltaWidth);
+            const std::int32_t dx = negX ? -static_cast<std::int32_t>(v) : static_cast<std::int32_t>(v);
+
+            bool const negY = reader.NextBits(1) != 0;
+            v = info_.shapeDeltaTree.Decode(reader);
+            if (v == info_.deltaEscape)
+                v = reader.NextBits(info_.shapeDeltaWidth);
+            const std::int32_t dy = negY ? -static_cast<std::int32_t>(v) : static_cast<std::int32_t>(v);
+
+            out[i].shapePoints.push_back(TLineShapePoint{dx, dy});
+        }
+    }
+
     const std::int64_t decodedEnd = static_cast<std::int64_t>(reader.BitPosition());
     if (nextNodeBitPosition >= 0
         && ((node.id + 1) >> info_.shift) == (node.id >> info_.shift)) {
