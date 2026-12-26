@@ -1,10 +1,12 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
-#include <iostream>
-#include <string>
+#include <atomic>
 #include <cstdio>
 #include <filesystem>
+#include <iostream>
+#include <string>
+#include <thread>
 
 #include "gl/Camera.hpp"
 #include "gl/MapDecoder.hpp"
@@ -79,12 +81,7 @@ int main(int argc, char** argv) {
 
     const std::string mapPath = argv[1];
     const std::string ttgoBifPath = argv[2];
-
-    core::MapDecoder decoder;
-    if (!decoder.Load(mapPath, ttgoBifPath)) {
-        std::cerr << "Could not load map: " << mapPath << std::endl;
-        return 1;
-    }
+    const std::string mapName = std::filesystem::path(mapPath).filename().string();
 
     if (!glfwInit()) {
         std::cerr << "Failed to initialize GLFW" << std::endl;
@@ -95,7 +92,7 @@ int main(int argc, char** argv) {
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
 
-    GLFWwindow* window = glfwCreateWindow(1280, 720, "Map Engine (Desktop)", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(1280, 720, "Nav2 | Loading...", nullptr, nullptr);
     if (window == nullptr) {
         std::cerr << "Failed to create GLFW window" << std::endl;
         glfwTerminate();
@@ -123,35 +120,55 @@ int main(int argc, char** argv) {
     state.renderer.SetViewport(state.width, state.height);
     state.camera.SetViewport(state.width, state.height);
 
-    if (!decoder.Tiles().empty()) {
-        state.renderer.SetTiles(decoder.Tiles());
-        const float cx = (decoder.MinX() + decoder.MaxX()) * 0.5f;
-        const float cy = (decoder.MinY() + decoder.MaxY()) * 0.5f;
-        const float spanY = std::max(0.001f, decoder.MaxY() - decoder.MinY());
-        core::Camera cam;
-        cam.SetViewport(state.width, state.height);
-        const float desiredHeight = spanY * 1.1f;
-        const float zoom = 2.0f / desiredHeight;
-        cam.Zoom(zoom, 0.0f, 0.0f);
-        const float scale = 2.0f / (static_cast<float>(state.height) * cam.ZoomLevel());
-        cam.Pan(-cx / scale, cy / scale);
-        state.camera = cam;
-    }
+    core::MapDecoder decoder;
+    std::atomic<bool> loaded{false};
+    std::atomic<bool> loadOk{false};
+    std::thread loader([&]() {
+        loadOk = decoder.Load(mapPath, ttgoBifPath);
+        loaded.store(true);
+    });
 
-    const std::string mapName = std::filesystem::path(mapPath).filename().string();
+    bool applied = false;
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
+
+        if (loaded.load() && !applied) {
+            applied = true;
+            if (loadOk.load() && !decoder.Tiles().empty()) {
+                state.renderer.SetTiles(decoder.Tiles());
+                const float cx = (decoder.MinX() + decoder.MaxX()) * 0.5f;
+                const float cy = (decoder.MinY() + decoder.MaxY()) * 0.5f;
+                const float spanY = std::max(0.001f, decoder.MaxY() - decoder.MinY());
+                core::Camera cam;
+                cam.SetViewport(state.width, state.height);
+                const float desiredHeight = spanY * 1.1f;
+                const float zoom = 2.0f / desiredHeight;
+                cam.Zoom(zoom, 0.0f, 0.0f);
+                const float scale = 2.0f / (static_cast<float>(state.height) * cam.ZoomLevel());
+                cam.Pan(-cx / scale, cy / scale);
+                state.camera = cam;
+            } else {
+                std::cerr << "Could not load map: " << mapPath << std::endl;
+            }
+        }
+
         state.renderer.SetCamera(state.camera);
         state.renderer.DrawFrame();
 
         char title[256];
-        std::snprintf(title, sizeof(title), "Map Engine - %s | lon %.5f lat %.5f | zoom %.2f",
-                      mapName.c_str(), state.camera.CenterX(), state.camera.CenterY(), state.camera.ZoomLevel());
+        if (!applied) {
+            std::snprintf(title, sizeof(title), "Nav2 | %s | Loading...", mapName.c_str());
+        } else {
+            std::snprintf(title, sizeof(title), "Map Engine - %s | lon %.5f lat %.5f | zoom %.2f",
+                          mapName.c_str(), state.camera.CenterX(), state.camera.CenterY(), state.camera.ZoomLevel());
+        }
         glfwSetWindowTitle(window, title);
 
         glfwSwapBuffers(window);
     }
 
+    if (loader.joinable())
+        loader.join();
     state.renderer.Shutdown();
     glfwDestroyWindow(window);
     glfwTerminate();
