@@ -179,6 +179,10 @@ int main(int argc, char** argv) {
     }
 
     decoder.RequestStop();
+    while (!loaded.load()) {
+        glfwPollEvents();
+        glfwWaitEventsTimeout(0.05);
+    }
     if (loader.joinable())
         loader.join();
     state.renderer.Shutdown();
