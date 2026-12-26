@@ -64,6 +64,8 @@ struct TLineFileInfo {
     std::size_t countTreeOffset = 0;
     std::size_t deltaTreeOffset = 0;
     std::size_t speedTreeOffset = 0;
+    bool extraFieldEnabled = false;     ///< CData+0x3804
+    bool splitClassAndFlags = false;    ///< CData+0x3874: separate flags tree when non-zero
     bool valid = false;
 };
 
@@ -83,6 +85,8 @@ struct TLineProperties {
     std::uint32_t speedCodes[2] = {}; ///< raw speed Huffman codes
     std::uint32_t targetId = 0;    ///< other end node of the line
     bool backward = false;
+    std::uint32_t rawFlags = 0;
+    std::uint32_t rawClassCode = 0;
     std::vector<TLineShapePoint> shapePoints;
 };
 

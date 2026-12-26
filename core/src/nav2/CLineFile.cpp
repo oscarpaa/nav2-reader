@@ -245,8 +245,13 @@ bool CLineFile::GetLineProperties(TNodeRec const& node,
         TLineProperties properties;
         properties.roadClass = code & 0xfu;
         properties.subClass = (code >> 8) & 7u;
-        properties.flags = info_.flagsTree.Decode(reader) >> 11;
-        if (properties.roadClass < 9)
+        properties.rawClassCode = code;
+        std::uint32_t rawFlags = code;
+        if (info_.splitClassAndFlags)
+            rawFlags = info_.flagsTree.Decode(reader);
+        properties.rawFlags = rawFlags;
+        properties.flags = rawFlags >> 11;
+        if (properties.roadClass < 9 && info_.extraFieldEnabled)
             properties.extra = reader.NextBits(3);
         properties.nameRef = info_.nameRefTree.Decode(reader);
         if (properties.nameRef == 0 && info_.nameRefEscapeBits > 0)
@@ -358,9 +363,10 @@ bool CLineFile::GetLaneInformation(TNodeRec const& node,
     for (std::size_t i = 0; i < ends.size(); ++i) {
         std::uint32_t const code = info_.classTree.Decode(reader);
         std::uint32_t const roadClass = code & 0xfu;
-        std::uint32_t const flags = info_.flagsTree.Decode(reader) >> 11;
+        const std::uint32_t rawFlags = info_.splitClassAndFlags ? info_.flagsTree.Decode(reader) : code;
+        std::uint32_t const flags = rawFlags >> 11;
         flagsByLine.push_back(flags);
-        if (roadClass < 9)
+        if (roadClass < 9 && info_.extraFieldEnabled)
             (void)reader.NextBits(3);
         std::uint32_t const nameRef = info_.nameRefTree.Decode(reader);
         if (nameRef == 0 && info_.nameRefEscapeBits > 0)

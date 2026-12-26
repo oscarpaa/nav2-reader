@@ -530,7 +530,7 @@ bool LoadSegmentCache(const std::filesystem::path& cachePath, std::vector<MapDec
         return false;
     SegmentCacheHeader h{};
     in.read(reinterpret_cast<char*>(&h), sizeof(h));
-    if (!in || std::memcmp(h.magic, "N2SEGS2", 7) != 0 || h.version != 2)
+    if (!in || std::memcmp(h.magic, "N2SEGS3", 7) != 0 || h.version != 3)
         return false;
     segments.resize(h.count);
     in.read(reinterpret_cast<char*>(segments.data()), static_cast<std::streamsize>(static_cast<std::size_t>(h.count) * sizeof(MapDecoder::SegmentData)));
@@ -547,8 +547,8 @@ void SaveSegmentCache(const std::filesystem::path& cachePath, const std::vector<
     if (!out)
         return;
     SegmentCacheHeader h{};
-    std::memcpy(h.magic, "N2SEGS2", 7);
-    h.version = 2;
+    std::memcpy(h.magic, "N2SEGS3", 7);
+    h.version = 3;
     h.count = static_cast<std::uint32_t>(segments.size());
     h.minX = minX; h.minY = minY; h.maxX = maxX; h.maxY = maxY;
     out.write(reinterpret_cast<const char*>(&h), sizeof(h));
