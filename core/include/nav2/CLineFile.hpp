@@ -106,7 +106,8 @@ public:
     /// (CData::ResolveLinesFromNodeIntermediate @ 0x842420, first fields).
     bool GetLineProperties(TNodeRec const& node,
                            std::vector<TLineProperties>& out,
-                           std::int64_t* endBit = nullptr) const;
+                           std::int64_t* endBit = nullptr,
+                           std::int64_t nextNodeBitPosition = -1) const;
 
     /// Decodes lane guidance information for the line `lineIndex` of `node`.
     /// Returns an invalid TLaneInformation when lane data is not present.

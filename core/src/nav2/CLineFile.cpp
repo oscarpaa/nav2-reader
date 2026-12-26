@@ -188,112 +188,147 @@ bool CLineFile::GetUptoIDs(TNodeRec const& node,
                            std::vector<TLineEnd>& out,
                            std::int64_t* endBit) const
 {
-    auto tryDecode = [&](std::int64_t bitPosition, std::vector<TLineEnd>& result,
-                         std::int64_t* resultEnd) -> bool {
-        result.clear();
-        if (bitPosition < 0)
-            return false;
-
-        std::size_t const byteOffset = static_cast<std::size_t>(bitPosition >> 3);
-        if (byteOffset + 0x20 >= cline_.size())
-            return false;
-
-        CBitReader32 reader(cline_.data(), cline_.size(), byteOffset,
-                            static_cast<std::size_t>(bitPosition & 7));
-        std::uint32_t const count = info_.countTree.Decode(reader);
-        if (count < 1 || count > kMaxLinesPerNode)
-            return false;
-
-        result.reserve(count);
-        for (std::uint32_t i = 0; i < count; ++i) {
-            bool const backward = reader.NextBits(1) != 0;
-            std::uint32_t delta = info_.deltaTree.Decode(reader);
-            if (delta == info_.deltaEscape)
-                delta = reader.NextBits(info_.rawDeltaBits);
-            std::uint32_t const target = backward ? (node.id - delta) : (node.id + delta);
-            if (backward && delta > node.id)
-                return false;
-            result.push_back(TLineEnd{backward, delta, target});
-        }
-        if (resultEnd)
-            *resultEnd = static_cast<std::int64_t>(reader.BitPosition());
-        return true;
-    };
-
+    out.clear();
     std::int64_t const bitPosition = LineFileBitPosition(node);
-    if (tryDecode(bitPosition, out, endBit))
-        return true;
+    if (bitPosition < 0)
+        return false;
 
-    for (std::int64_t delta = 1; delta <= 64; ++delta) {
-        if (tryDecode(bitPosition + delta, out, endBit))
-            return true;
-        if (bitPosition - delta >= 0 && tryDecode(bitPosition - delta, out, endBit))
-            return true;
+    std::size_t const byteOffset = static_cast<std::size_t>(bitPosition >> 3);
+    if (byteOffset + 0x20 >= cline_.size())
+        return false;
+
+    CBitReader32 reader(cline_.data(), cline_.size(), byteOffset,
+                        static_cast<std::size_t>(bitPosition & 7));
+    std::uint32_t const count = info_.countTree.Decode(reader);
+    if (count < 1 || count > kMaxLinesPerNode)
+        return false;
+
+    out.reserve(count);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        bool const backward = reader.NextBits(1) != 0;
+        std::uint32_t delta = info_.deltaTree.Decode(reader);
+        if (delta == info_.deltaEscape)
+            delta = reader.NextBits(info_.rawDeltaBits);
+        if (backward && delta > node.id)
+            return false;
+        std::uint32_t const target = backward ? (node.id - delta) : (node.id + delta);
+        out.push_back(TLineEnd{backward, delta, target});
     }
-    return false;
+    if (endBit)
+        *endBit = static_cast<std::int64_t>(reader.BitPosition());
+    return true;
 }
 
 bool CLineFile::GetLineProperties(TNodeRec const& node,
                                   std::vector<TLineProperties>& out,
-                                  std::int64_t* endBit) const
+                                  std::int64_t* endBit,
+                                  std::int64_t nextNodeBitPosition) const
 {
     out.clear();
     if (!valid_)
         return false;
 
-    std::vector<TLineEnd> ends;
-    std::int64_t listEndBit = 0;
-    if (!GetUptoIDs(node, ends, &listEndBit))
-        return false;
+    auto gapOk = [&](std::int64_t candidateEnd) -> bool {
+        if (nextNodeBitPosition < 0)
+            return true;
+        // Skip strict gap check across page boundaries.
+        if (((node.id + 1) >> info_.shift) != (node.id >> info_.shift))
+            return true;
+        const std::int64_t gap = nextNodeBitPosition - candidateEnd;
+        return gap >= -8 && gap <= 4096;
+    };
 
-    std::size_t const byteOffset = static_cast<std::size_t>(listEndBit >> 3);
-    if (byteOffset + 0x20 >= cline_.size())
-        return false;
-    CBitReader32 reader(cline_.data(), cline_.size(), byteOffset,
-                        static_cast<std::size_t>(listEndBit & 7));
+    auto tryAt = [&](std::int64_t bitPosition, std::vector<TLineProperties>& result,
+                     std::int64_t* resultEndBit) -> bool {
+        result.clear();
+        if (bitPosition < 0)
+            return false;
+        std::size_t const bo = static_cast<std::size_t>(bitPosition >> 3);
+        if (bo + 0x20 >= cline_.size())
+            return false;
+        CBitReader32 r(cline_.data(), cline_.size(), bo,
+                       static_cast<std::size_t>(bitPosition & 7));
+        std::uint32_t const count = info_.countTree.Decode(r);
+        if (count < 1 || count > kMaxLinesPerNode)
+            return false;
+        std::vector<TLineEnd> ends;
+        ends.reserve(count);
+        for (std::uint32_t i = 0; i < count; ++i) {
+            bool const backward = r.NextBits(1) != 0;
+            std::uint32_t delta = info_.deltaTree.Decode(r);
+            if (delta == info_.deltaEscape)
+                delta = r.NextBits(info_.rawDeltaBits);
+            if (backward && delta > node.id)
+                return false;
+            std::uint32_t const target = backward ? (node.id - delta) : (node.id + delta);
+            ends.push_back(TLineEnd{backward, delta, target});
+        }
+        std::int64_t const listEndBit = static_cast<std::int64_t>(r.BitPosition());
+        std::size_t const byteOffset = static_cast<std::size_t>(listEndBit >> 3);
+        if (byteOffset + 0x20 >= cline_.size())
+            return false;
+        CBitReader32 reader(cline_.data(), cline_.size(), byteOffset,
+                            static_cast<std::size_t>(listEndBit & 7));
+        result.reserve(ends.size());
+        for (std::size_t i = 0; i < ends.size(); ++i) {
+            std::uint32_t const code = info_.classTree.Decode(reader);
+            TLineProperties properties;
+            properties.roadClass = code & 0xfu;
+            properties.subClass = (code >> 8) & 7u;
+            properties.flags = info_.flagsTree.Decode(reader) >> 11;
+            if (properties.roadClass < 9)
+                properties.extra = reader.NextBits(3);
+            properties.nameRef = info_.nameRefTree.Decode(reader);
+            if (properties.nameRef == 0 && info_.nameRefEscapeBits > 0)
+                properties.nameRef = reader.NextBits(info_.nameRefEscapeBits);
+            for (unsigned int s = 0; s < info_.speedCodeCount && s < 2; ++s) {
+                std::uint32_t const speedCode = info_.speedTree.Decode(reader);
+                properties.speedCodes[s] =
+                    (s == 0 && speedCode == 0x100u) ? info_.speedTree.Decode(reader) : speedCode;
+            }
+            if ((properties.flags & 0x20u) != 0)
+                return false;
+            if ((properties.flags & 0x1000u) != 0)
+                return false;
+            if (ends[i].targetId <= node.id) {
+                (void)reader.NextBits(info_.nameIdWidth);
+                std::uint32_t const routePresent = reader.NextBits(1);
+                if (routePresent != 0 && info_.routeNumberWidth > 0)
+                    (void)reader.NextBits(info_.routeNumberWidth);
+            }
+            properties.targetId = ends[i].targetId;
+            properties.backward = ends[i].backward;
+            result.push_back(properties);
+        }
+        (void)reader.NextBits(1);
+        const std::int64_t candidateEnd = static_cast<std::int64_t>(reader.BitPosition());
+        if (!gapOk(candidateEnd))
+            return false;
+        if (resultEndBit)
+            *resultEndBit = candidateEnd;
+        return true;
+    };
 
-    out.reserve(ends.size());
-    for (std::size_t i = 0; i < ends.size(); ++i) {
-        std::uint32_t const code = info_.classTree.Decode(reader);
-        TLineProperties properties;
-        properties.roadClass = code & 0xfu;
-        properties.subClass = (code >> 8) & 7u;
-        properties.flags = info_.flagsTree.Decode(reader) >> 11;
-        if (properties.roadClass < 9)
-            properties.extra = reader.NextBits(3);
-        properties.nameRef = info_.nameRefTree.Decode(reader);
-        if (properties.nameRef == 0 && info_.nameRefEscapeBits > 0)
-            properties.nameRef = reader.NextBits(info_.nameRefEscapeBits);
-        for (unsigned int s = 0; s < info_.speedCodeCount && s < 2; ++s) {
-            std::uint32_t const speedCode = info_.speedTree.Decode(reader);
-            // With CData+0x3940 == 3, a code of 0x100 is an escape that reads
-            // another symbol from the same speed tree (DecodeLineSpeedData).
-            properties.speedCodes[s] =
-                (s == 0 && speedCode == 0x100u) ? info_.speedTree.Decode(reader) : speedCode;
+    std::int64_t const bitPosition = LineFileBitPosition(node);
+    if (tryAt(bitPosition, out, endBit))
+        return true;
+
+    std::vector<TLineProperties> candidate;
+    std::int64_t candidateEnd = 0;
+    for (std::int64_t delta = 1; delta <= 128; ++delta) {
+        for (std::int64_t sign : {1, -1}) {
+            const std::int64_t pos = bitPosition + sign * delta;
+            if (pos < 0)
+                continue;
+            if (tryAt(pos, candidate, &candidateEnd)) {
+                out = std::move(candidate);
+                if (endBit)
+                    *endBit = candidateEnd;
+                return true;
+            }
         }
-        // Traffic extension (flag 0x20): not present in reference maps.
-        if ((properties.flags & 0x20u) != 0)
-            return false;
-        // Line restrictions (flag 0x1000): not present in reference maps.
-        if ((properties.flags & 0x1000u) != 0)
-            return false;
-        // Extra line attributes: not enabled for reference maps.
-        // Name and route ids are stored for lines with targetId <= node.id.
-        if (ends[i].targetId <= node.id) {
-            (void)reader.NextBits(info_.nameIdWidth); // name id
-            std::uint32_t const routePresent = reader.NextBits(1);
-            if (routePresent != 0 && info_.routeNumberWidth > 0)
-                (void)reader.NextBits(info_.routeNumberWidth);
-        }
-        properties.targetId = ends[i].targetId;
-        properties.backward = ends[i].backward;
-        out.push_back(properties);
     }
-    // Post-loop bit.
-    (void)reader.NextBits(1);
-    if (endBit)
-        *endBit = static_cast<std::int64_t>(reader.BitPosition());
-    return true;
+    return false;
 }
 
 std::uint32_t CLineFile::GetLineNr(std::uint32_t nodeId,
