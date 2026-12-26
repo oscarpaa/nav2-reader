@@ -129,34 +129,45 @@ int main(int argc, char** argv) {
     });
 
     bool applied = false;
+    double lastTileUpdate = 0.0;
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
 
-        if (loaded.load() && !applied) {
-            applied = true;
-            if (loadOk.load() && !decoder.Tiles().empty()) {
-                state.renderer.SetTiles(decoder.Tiles());
-                const float cx = (decoder.MinX() + decoder.MaxX()) * 0.5f;
-                const float cy = (decoder.MinY() + decoder.MaxY()) * 0.5f;
-                const float spanY = std::max(0.001f, decoder.MaxY() - decoder.MinY());
-                core::Camera cam;
-                cam.SetViewport(state.width, state.height);
-                const float desiredHeight = spanY * 1.1f;
-                const float zoom = 2.0f / desiredHeight;
-                cam.Zoom(zoom, 0.0f, 0.0f);
-                const float scale = 2.0f / (static_cast<float>(state.height) * cam.ZoomLevel());
-                cam.Pan(-cx / scale, cy / scale);
-                state.camera = cam;
-            } else {
-                std::cerr << "Could not load map: " << mapPath << std::endl;
+        const double now = glfwGetTime();
+        if (decoder.HasUpdate() && (now - lastTileUpdate > 0.5 || loaded.load())) {
+            auto tiles = decoder.TakeTilesSnapshot();
+            float minX = 0, minY = 0, maxX = 0, maxY = 0;
+            decoder.GetBounds(minX, minY, maxX, maxY);
+            if (!tiles.empty()) {
+                state.renderer.SetTiles(tiles);
+                if (!applied) {
+                    applied = true;
+                    const float cx = (minX + maxX) * 0.5f;
+                    const float cy = (minY + maxY) * 0.5f;
+                    const float spanY = std::max(0.001f, maxY - minY);
+                    core::Camera cam;
+                    cam.SetViewport(state.width, state.height);
+                    const float desiredHeight = spanY * 1.1f;
+                    const float zoom = 2.0f / desiredHeight;
+                    cam.Zoom(zoom, 0.0f, 0.0f);
+                    const float scale = 2.0f / (static_cast<float>(state.height) * cam.ZoomLevel());
+                    cam.Pan(-cx / scale, cy / scale);
+                    state.camera = cam;
+                }
             }
+            lastTileUpdate = now;
+        }
+
+        if (loaded.load() && !applied && !loadOk.load()) {
+            std::cerr << "Could not load map: " << mapPath << std::endl;
+            applied = true;
         }
 
         state.renderer.SetCamera(state.camera);
         state.renderer.DrawFrame();
 
         char title[256];
-        if (!applied) {
+        if (!loaded.load()) {
             std::snprintf(title, sizeof(title), "Nav2 | %s | Loading...", mapName.c_str());
         } else {
             std::snprintf(title, sizeof(title), "Map Engine - %s | lon %.5f lat %.5f | zoom %.2f",

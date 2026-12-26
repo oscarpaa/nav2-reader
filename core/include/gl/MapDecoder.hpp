@@ -1,6 +1,8 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -41,6 +43,14 @@ struct MapTile {
 
 class MapDecoder {
 public:
+    struct SegmentData {
+        float x0 = 0.0f;
+        float y0 = 0.0f;
+        float x1 = 0.0f;
+        float y1 = 0.0f;
+        std::uint8_t roadClass = 0;
+    };
+
     bool Load(const std::string& path, const std::string& ttgoBifPath);
     const std::vector<MapTile>& Tiles() const { return tiles_; }
     float MinX() const { return minX_; }
@@ -48,12 +58,20 @@ public:
     float MaxX() const { return maxX_; }
     float MaxY() const { return maxY_; }
 
+    bool HasUpdate() const { return dirty_.load(); }
+    std::vector<MapTile> TakeTilesSnapshot();
+    void GetBounds(float& minX, float& minY, float& maxX, float& maxY) const;
+
 private:
+    void BuildTiles(const std::vector<SegmentData>& segments);
+
+    mutable std::mutex mutex_;
     std::vector<MapTile> tiles_;
     float minX_ = 0.0f;
     float minY_ = 0.0f;
     float maxX_ = 0.0f;
     float maxY_ = 0.0f;
+    std::atomic<bool> dirty_{false};
 };
 
 } // namespace core

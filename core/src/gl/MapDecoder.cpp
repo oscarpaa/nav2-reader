@@ -522,7 +522,7 @@ struct SegmentCacheHeader {
     float maxY;
 };
 
-bool LoadSegmentCache(const std::filesystem::path& cachePath, std::vector<SegmentData>& segments,
+bool LoadSegmentCache(const std::filesystem::path& cachePath, std::vector<MapDecoder::SegmentData>& segments,
                       float& minX, float& minY, float& maxX, float& maxY)
 {
     std::ifstream in(cachePath, std::ios::binary);
@@ -533,14 +533,14 @@ bool LoadSegmentCache(const std::filesystem::path& cachePath, std::vector<Segmen
     if (!in || std::memcmp(h.magic, "N2SEGS1", 7) != 0 || h.version != 1)
         return false;
     segments.resize(h.count);
-    in.read(reinterpret_cast<char*>(segments.data()), static_cast<std::streamsize>(static_cast<std::size_t>(h.count) * sizeof(SegmentData)));
+    in.read(reinterpret_cast<char*>(segments.data()), static_cast<std::streamsize>(static_cast<std::size_t>(h.count) * sizeof(MapDecoder::SegmentData)));
     if (!in)
         return false;
     minX = h.minX; minY = h.minY; maxX = h.maxX; maxY = h.maxY;
     return true;
 }
 
-void SaveSegmentCache(const std::filesystem::path& cachePath, const std::vector<SegmentData>& segments,
+void SaveSegmentCache(const std::filesystem::path& cachePath, const std::vector<MapDecoder::SegmentData>& segments,
                       float minX, float minY, float maxX, float maxY)
 {
     std::ofstream out(cachePath, std::ios::binary | std::ios::trunc);
@@ -552,7 +552,7 @@ void SaveSegmentCache(const std::filesystem::path& cachePath, const std::vector<
     h.count = static_cast<std::uint32_t>(segments.size());
     h.minX = minX; h.minY = minY; h.maxX = maxX; h.maxY = maxY;
     out.write(reinterpret_cast<const char*>(&h), sizeof(h));
-    out.write(reinterpret_cast<const char*>(segments.data()), static_cast<std::streamsize>(segments.size() * sizeof(SegmentData)));
+    out.write(reinterpret_cast<const char*>(segments.data()), static_cast<std::streamsize>(segments.size() * sizeof(MapDecoder::SegmentData)));
 }
 
 } // namespace
@@ -570,7 +570,7 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
         return false;
     }
 
-    std::vector<SegmentData> segments;
+    std::vector<MapDecoder::SegmentData> segments;
     const std::filesystem::path cachePath = dir / ".nav2_segments_cache.bin";
     if (LoadSegmentCache(cachePath, segments, minX_, minY_, maxX_, maxY_)) {
         std::cerr << "Loaded segment cache: " << cachePath << " (" << segments.size() << " segments)" << std::endl;
@@ -618,6 +618,9 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
             maxY_ = std::max(maxY_, std::max(y0, y1));
             segments.push_back({x0, y0, x1, y1, static_cast<std::uint8_t>(seg.roadClass)});
             ++count;
+            if ((count % 50000) == 0) {
+                BuildTiles(segments);
+            }
             return count < maxSegments;
         });
 
@@ -625,18 +628,17 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
         std::cerr << "Saved segment cache: " << cachePath << " (" << segments.size() << " segments)" << std::endl;
     }
 
-    std::vector<FaceData> faces;
-    // Note: faces.dat uses a quad-tree spatial index with per-quad bounds and
-    // second-order delta coding; keep it disabled until quad-tree decoding is implemented.
+    BuildTiles(segments);
+    return true;
+}
 
-    if (segments.empty() && faces.empty()) {
-        std::cerr << "No map geometry loaded" << std::endl;
-        return false;
-    }
-
-    if (!(minX_ <= maxX_ && minY_ <= maxY_)) {
-        std::cerr << "Invalid map bounds" << std::endl;
-        return false;
+void MapDecoder::BuildTiles(const std::vector<MapDecoder::SegmentData>& segments) {
+    std::vector<MapTile> tiles;
+    if (segments.empty() || !(minX_ <= maxX_ && minY_ <= maxY_)) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        tiles_ = std::move(tiles);
+        dirty_.store(true);
+        return;
     }
 
     const TileCoord minTile = TileForPoint(minX_, minY_);
@@ -644,14 +646,16 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
     const int tilesX = maxTile.x - minTile.x + 1;
     const int tilesY = maxTile.y - minTile.y + 1;
     if (tilesX <= 0 || tilesY <= 0 || tilesX > 2000 || tilesY > 2000) {
-        std::cerr << "Invalid tile grid" << std::endl;
-        return false;
+        std::lock_guard<std::mutex> lock(mutex_);
+        tiles_ = std::move(tiles);
+        dirty_.store(true);
+        return;
     }
 
-    tiles_.resize(static_cast<std::size_t>(tilesX) * static_cast<std::size_t>(tilesY));
+    tiles.resize(static_cast<std::size_t>(tilesX) * static_cast<std::size_t>(tilesY));
     for (int ty = minTile.y; ty <= maxTile.y; ++ty) {
         for (int tx = minTile.x; tx <= maxTile.x; ++tx) {
-            MapTile& tile = tiles_[FlatTileIndex(tx, ty, minTile.x, minTile.y, tilesX)];
+            MapTile& tile = tiles[FlatTileIndex(tx, ty, minTile.x, minTile.y, tilesX)];
             tile.minX = tx * kTileSizeDeg;
             tile.minY = ty * kTileSizeDeg;
             tile.maxX = (tx + 1) * kTileSizeDeg;
@@ -659,60 +663,42 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
         }
     }
 
-    for (const FaceData& face : faces) {
-        float cx = 0.0f;
-        float cy = 0.0f;
-        for (const MapPoint& p : face.points) {
-            cx += p.x;
-            cy += p.y;
-        }
-        cx /= static_cast<float>(face.points.size());
-        cy /= static_cast<float>(face.points.size());
-        const TileCoord tc = TileForPoint(cx, cy);
-        if (tc.x < minTile.x || tc.x > maxTile.x || tc.y < minTile.y || tc.y > maxTile.y)
-            continue;
-        MapTile& tile = tiles_[FlatTileIndex(tc.x, tc.y, minTile.x, minTile.y, tilesX)];
-        AddPolygonToTile(tile, face.points, FaceColor(face.type), FaceMinZoom(face.type));
-
-        float minPx = face.points[0].x, maxPx = face.points[0].x;
-        float minPy = face.points[0].y, maxPy = face.points[0].y;
-        for (const MapPoint& p : face.points) {
-            minPx = std::min(minPx, p.x); maxPx = std::max(maxPx, p.x);
-            minPy = std::min(minPy, p.y); maxPy = std::max(maxPy, p.y);
-        }
-        const float extent = std::max(maxPx - minPx, maxPy - minPy);
-        if (extent >= 0.05f) {
-            const Color borderColor{0.60f, 0.62f, 0.58f, 0.7f};
-            for (std::size_t i = 0; i < face.points.size(); ++i) {
-                const MapPoint& a = face.points[i];
-                const MapPoint& b = face.points[(i + 1) % face.points.size()];
-                AddLineToTile(tile, a, b, borderColor, -10);
-            }
-        }
-    }
-
-    for (const SegmentData& seg : segments) {
+    for (const MapDecoder::SegmentData& seg : segments) {
         const float mx = (seg.x0 + seg.x1) * 0.5f;
         const float my = (seg.y0 + seg.y1) * 0.5f;
         const TileCoord tc = TileForPoint(mx, my);
         if (tc.x < minTile.x || tc.x > maxTile.x || tc.y < minTile.y || tc.y > maxTile.y)
             continue;
-        MapTile& tile = tiles_[FlatTileIndex(tc.x, tc.y, minTile.x, minTile.y, tilesX)];
+        MapTile& tile = tiles[FlatTileIndex(tc.x, tc.y, minTile.x, minTile.y, tilesX)];
         AddLineToTile(tile, MapPoint{seg.x0, seg.y0}, MapPoint{seg.x1, seg.y1},
                       RoadColor(seg.roadClass), RoadMinZoom(seg.roadClass));
     }
 
     std::size_t nonEmptyTiles = 0;
-    for (const MapTile& t : tiles_) {
+    for (const MapTile& t : tiles) {
         if (!t.layers.empty())
             ++nonEmptyTiles;
     }
+    std::cerr << "Built tiles: " << tiles.size() << " non-empty: " << nonEmptyTiles
+              << " segments: " << segments.size() << std::endl;
 
-    std::cerr << "Loaded segments: " << segments.size() << std::endl;
-    std::cerr << "Loaded faces: " << faces.size() << std::endl;
-    std::cerr << "Tiles: " << tiles_.size() << " non-empty: " << nonEmptyTiles << std::endl;
-    std::cerr << "Bounds: lon [" << minX_ << ", " << maxX_ << "] lat [" << minY_ << ", " << maxY_ << "]" << std::endl;
-    return true;
+    std::lock_guard<std::mutex> lock(mutex_);
+    tiles_ = std::move(tiles);
+    dirty_.store(true);
+}
+
+std::vector<MapTile> MapDecoder::TakeTilesSnapshot() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    dirty_.store(false);
+    return tiles_;
+}
+
+void MapDecoder::GetBounds(float& minX, float& minY, float& maxX, float& maxY) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    minX = minX_;
+    minY = minY_;
+    maxX = maxX_;
+    maxY = maxY_;
 }
 
 } // namespace core
