@@ -310,12 +310,17 @@ bool CLineFile::GetLineProperties(TNodeRec const& node,
     };
 
     std::int64_t const bitPosition = LineFileBitPosition(node);
-    if (tryAt(bitPosition, out, endBit))
-        return true;
-
     std::vector<TLineProperties> candidate;
     std::int64_t candidateEnd = 0;
-    for (std::int64_t delta = 1; delta <= 128; ++delta) {
+    if (tryAt(bitPosition, candidate, &candidateEnd)) {
+        out = std::move(candidate);
+        if (endBit)
+            *endBit = candidateEnd;
+        return true;
+    }
+
+    // Fallback: formula position did not produce a structurally valid record.
+    for (std::int64_t delta = 1; delta <= 32; ++delta) {
         for (std::int64_t sign : {1, -1}) {
             const std::int64_t pos = bitPosition + sign * delta;
             if (pos < 0)
