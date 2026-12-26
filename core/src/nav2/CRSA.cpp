@@ -32,7 +32,7 @@ CRSA::~CRSA()
         RSA_free(impl_->rsa);
 }
 
-bool CRSA::SetPublicKey(TRSAPublicKey const& key)
+bool CRSA::SetKey(unsigned char const* data, unsigned int length)
 {
     if (impl_->rsa != nullptr) {
         RSA_free(impl_->rsa);
@@ -40,28 +40,42 @@ bool CRSA::SetPublicKey(TRSAPublicKey const& key)
     }
     impl_->valid = false;
 
-    if (key.length == 0 || key.length > TRSAPublicKey::kBufferSize)
+    if (data == nullptr || length == 0)
         return false;
 
-    unsigned char const* der = key.data;
-    RSA* rsa = d2i_RSAPublicKey(nullptr, &der, static_cast<long>(key.length));
-
+    unsigned char const* der = data;
+    RSA* rsa = d2i_RSAPublicKey(nullptr, &der, static_cast<long>(length));
     if (rsa == nullptr) {
-        // Some blobs are wrapped in a SubjectPublicKeyInfo structure.
-        unsigned char const* spki = key.data;
-        EVP_PKEY* pkey = d2i_PUBKEY(nullptr, &spki, static_cast<long>(key.length));
+        der = data;
+        rsa = d2i_RSAPrivateKey(nullptr, &der, static_cast<long>(length));
+    }
+    if (rsa == nullptr) {
+        der = data;
+        EVP_PKEY* pkey = d2i_PUBKEY(nullptr, &der, static_cast<long>(length));
         if (pkey != nullptr) {
             rsa = EVP_PKEY_get1_RSA(pkey);
             EVP_PKEY_free(pkey);
         }
     }
-
+    if (rsa == nullptr) {
+        der = data;
+        EVP_PKEY* pkey = d2i_AutoPrivateKey(nullptr, &der, static_cast<long>(length));
+        if (pkey != nullptr) {
+            rsa = EVP_PKEY_get1_RSA(pkey);
+            EVP_PKEY_free(pkey);
+        }
+    }
     if (rsa == nullptr)
         return false;
 
     impl_->rsa = rsa;
     impl_->valid = true;
     return true;
+}
+
+bool CRSA::SetPublicKey(TRSAPublicKey const& key)
+{
+    return SetKey(key.data, key.length);
 }
 
 int CRSA::GetEncryptedSize() const

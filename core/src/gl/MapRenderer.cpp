@@ -2,6 +2,8 @@
 
 #include <GLES3/gl3.h>
 
+#include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -28,6 +30,13 @@ GLuint CompileShader(GLenum type, const char* source) {
     return shader;
 }
 
+int ZoomBucket(float zoom) {
+    if (zoom <= 0.0f)
+        return 0;
+    const float v = std::log2(zoom * 8.0f);
+    return static_cast<int>(std::floor(v));
+}
+
 } // namespace
 
 MapRenderer::~MapRenderer() {
@@ -38,33 +47,15 @@ bool MapRenderer::Initialize() {
     if (!CreateProgram()) {
         return false;
     }
-
-    glGenVertexArrays(1, &vao_);
-    glGenBuffers(1, &vbo_);
-
-    glBindVertexArray(vao_);
-    glBindBuffer(GL_ARRAY_BUFFER, vbo_);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(MapPoint), reinterpret_cast<void*>(0));
-    glBindVertexArray(0);
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
-
-    glClearColor(0.08f, 0.09f, 0.11f, 1.0f);
-    glLineWidth(2.0f);
+    glClearColor(0.93f, 0.92f, 0.88f, 1.0f);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     return true;
 }
 
 void MapRenderer::Shutdown() {
-    if (vbo_ != 0) {
-        glDeleteBuffers(1, &vbo_);
-        vbo_ = 0;
-    }
-    if (vao_ != 0) {
-        glDeleteVertexArrays(1, &vao_);
-        vao_ = 0;
-    }
+    DestroyTiles();
     DestroyProgram();
-    vertexCount_ = 0;
 }
 
 void MapRenderer::SetViewport(int width, int height) {
@@ -79,32 +70,124 @@ void MapRenderer::SetCamera(const Camera& camera) {
     camera_.SetViewport(viewportWidth_, viewportHeight_);
 }
 
-void MapRenderer::SetPolylines(const std::vector<MapPolyline>& polylines) {
-    vertices_.clear();
-    for (const MapPolyline& line : polylines) {
-        for (size_t i = 1; i < line.points.size(); ++i) {
-            vertices_.push_back(line.points[i - 1]);
-            vertices_.push_back(line.points[i]);
+void MapRenderer::DestroyTiles() {
+    for (GpuTile& tile : tiles_) {
+        for (GpuLayer& layer : tile.layers) {
+            if (layer.ibo != 0) {
+                glDeleteBuffers(1, &layer.ibo);
+                layer.ibo = 0;
+            }
+            if (layer.vbo != 0) {
+                glDeleteBuffers(1, &layer.vbo);
+                layer.vbo = 0;
+            }
+            if (layer.vao != 0) {
+                glDeleteVertexArrays(1, &layer.vao);
+                layer.vao = 0;
+            }
         }
     }
-    vertexCount_ = static_cast<int>(vertices_.size());
-    UploadGeometry();
+    tiles_.clear();
+}
+
+void MapRenderer::SetTiles(const std::vector<MapTile>& tiles) {
+    DestroyTiles();
+    tiles_.reserve(tiles.size());
+
+    for (const MapTile& srcTile : tiles) {
+        GpuTile tile;
+        tile.minX = srcTile.minX;
+        tile.minY = srcTile.minY;
+        tile.maxX = srcTile.maxX;
+        tile.maxY = srcTile.maxY;
+        tile.layers.reserve(srcTile.layers.size());
+
+        for (const MapLayer& srcLayer : srcTile.layers) {
+            if (srcLayer.vertices.empty())
+                continue;
+
+            GpuLayer layer;
+            layer.kind = srcLayer.kind;
+            layer.color = srcLayer.color;
+            layer.minZoom = srcLayer.minZoom;
+            layer.indexCount = srcLayer.indices.empty()
+                ? static_cast<int>(srcLayer.vertices.size())
+                : static_cast<int>(srcLayer.indices.size());
+
+            glGenVertexArrays(1, &layer.vao);
+            glGenBuffers(1, &layer.vbo);
+            glBindVertexArray(layer.vao);
+            glBindBuffer(GL_ARRAY_BUFFER, layer.vbo);
+            glBufferData(GL_ARRAY_BUFFER,
+                         static_cast<GLsizeiptr>(srcLayer.vertices.size() * sizeof(MapPoint)),
+                         srcLayer.vertices.data(),
+                         GL_STATIC_DRAW);
+            glEnableVertexAttribArray(0);
+            glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(MapPoint), reinterpret_cast<void*>(0));
+
+            if (!srcLayer.indices.empty()) {
+                glGenBuffers(1, &layer.ibo);
+                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, layer.ibo);
+                glBufferData(GL_ELEMENT_ARRAY_BUFFER,
+                             static_cast<GLsizeiptr>(srcLayer.indices.size() * sizeof(std::uint16_t)),
+                             srcLayer.indices.data(),
+                             GL_STATIC_DRAW);
+            }
+
+            glBindVertexArray(0);
+            glBindBuffer(GL_ARRAY_BUFFER, 0);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+
+            tile.layers.push_back(layer);
+        }
+
+        if (!tile.layers.empty())
+            tiles_.push_back(std::move(tile));
+    }
 }
 
 void MapRenderer::DrawFrame() {
     glViewport(0, 0, viewportWidth_, viewportHeight_);
     glClear(GL_COLOR_BUFFER_BIT);
 
-    if (program_ == 0 || vao_ == 0 || vertexCount_ == 0) {
+    if (program_ == 0 || tiles_.empty()) {
         return;
     }
 
+    const WorldAabb view = camera_.VisibleWorldAabb();
     const std::array<float, 16> mvp = camera_.ViewProjectionMatrix();
+    const int zoomBucket = ZoomBucket(camera_.ZoomLevel());
 
     glUseProgram(program_);
     glUniformMatrix4fv(uMvp_, 1, GL_FALSE, mvp.data());
-    glBindVertexArray(vao_);
-    glDrawArrays(GL_LINES, 0, vertexCount_);
+
+    for (const GpuTile& tile : tiles_) {
+        WorldAabb tileAabb{tile.minX, tile.minY, tile.maxX, tile.maxY};
+        if (!view.Intersects(tileAabb))
+            continue;
+
+        for (const GpuLayer& layer : tile.layers) {
+            if (layer.vao == 0 || layer.indexCount == 0)
+                continue;
+            if (zoomBucket < layer.minZoom)
+                continue;
+
+            glUniform4f(uColor_, layer.color.r, layer.color.g, layer.color.b, layer.color.a);
+            glBindVertexArray(layer.vao);
+            if (layer.kind == LayerKind::Fill) {
+                if (layer.ibo != 0)
+                    glDrawElements(GL_TRIANGLES, layer.indexCount, GL_UNSIGNED_SHORT, nullptr);
+                else
+                    glDrawArrays(GL_TRIANGLES, 0, layer.indexCount);
+            } else {
+                if (layer.ibo != 0)
+                    glDrawElements(GL_LINES, layer.indexCount, GL_UNSIGNED_SHORT, nullptr);
+                else
+                    glDrawArrays(GL_LINES, 0, layer.indexCount);
+            }
+        }
+    }
+
     glBindVertexArray(0);
     glUseProgram(0);
 }
@@ -120,16 +203,16 @@ void main() {
 
     const char* fs = R"(#version 300 es
 precision mediump float;
+uniform vec4 uColor;
 out vec4 outColor;
 void main() {
-    outColor = vec4(0.95, 0.78, 0.25, 1.0);
+    outColor = uColor;
 }
 )";
 
     const GLuint v = CompileShader(GL_VERTEX_SHADER, vs);
-    if (v == 0) {
+    if (v == 0)
         return false;
-    }
     const GLuint f = CompileShader(GL_FRAGMENT_SHADER, fs);
     if (f == 0) {
         glDeleteShader(v);
@@ -156,6 +239,7 @@ void main() {
     }
 
     uMvp_ = glGetUniformLocation(program_, "uMvp");
+    uColor_ = glGetUniformLocation(program_, "uColor");
     return true;
 }
 
@@ -165,18 +249,7 @@ void MapRenderer::DestroyProgram() {
         program_ = 0;
     }
     uMvp_ = -1;
-}
-
-void MapRenderer::UploadGeometry() {
-    if (vbo_ == 0) {
-        return;
-    }
-    glBindBuffer(GL_ARRAY_BUFFER, vbo_);
-    glBufferData(GL_ARRAY_BUFFER,
-                 static_cast<GLsizeiptr>(vertices_.size() * sizeof(MapPoint)),
-                 vertices_.data(),
-                 GL_STATIC_DRAW);
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    uColor_ = -1;
 }
 
 } // namespace core

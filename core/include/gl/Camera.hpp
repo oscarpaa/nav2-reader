@@ -4,6 +4,17 @@
 
 namespace core {
 
+struct WorldAabb {
+    float minX = 0.0f;
+    float minY = 0.0f;
+    float maxX = 0.0f;
+    float maxY = 0.0f;
+
+    bool Intersects(WorldAabb const& other) const {
+        return !(maxX < other.minX || minX > other.maxX || maxY < other.minY || minY > other.maxY);
+    }
+};
+
 class Camera {
 public:
     void SetViewport(int width, int height);
@@ -12,6 +23,7 @@ public:
     void Rotate(float radians);
 
     std::array<float, 16> ViewProjectionMatrix() const;
+    WorldAabb VisibleWorldAabb() const;
 
     float ZoomLevel() const { return zoom_; }
     float CenterX() const { return centerX_; }

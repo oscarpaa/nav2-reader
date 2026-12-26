@@ -28,9 +28,11 @@ public:
     CRSA(CRSA const&) = delete;
     CRSA& operator=(CRSA const&) = delete;
 
-    /// Imports a DER-encoded public key.  Returns false when the key is not
-    /// usable.
+    /// Imports a DER-encoded public key.
     bool SetPublicKey(TRSAPublicKey const& key);
+
+    /// Imports a DER-encoded key.
+    bool SetKey(unsigned char const* data, unsigned int length);
 
     /// Size in bytes of the RSA modulus, or -1 (0xffffffff) when no key has
     /// been loaded.

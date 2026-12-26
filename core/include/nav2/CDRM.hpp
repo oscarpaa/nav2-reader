@@ -55,6 +55,16 @@ struct TCertificateData {
     unsigned char const* digest() const { return decrypted.data() + 0x14; }
 };
 
+struct TMetaFileData {
+    std::array<unsigned char, 0x10> fileNameHash{};
+    std::uint32_t minimumLength = 0;
+    std::array<std::uint32_t, 0x1b> field14{};
+    std::uint32_t field80 = 0;
+    std::uint32_t keyIndex = 0;
+    std::array<unsigned char, 0x400> signature{};
+    std::uint32_t signatureLength = 0;
+};
+
 /// File-system interface the DRM engine is initialized with.  The object
 /// stores four function pointers (vtable slots 0x00, 0x04, 0x08, 0x0c).
 class TDRMCallbacks {
@@ -132,6 +142,10 @@ public:
 
     /// Three device codes are kept at +0x490, +0x4b4 and +0x4d8.
     void SetCode(unsigned int slot, TDRMCode const& code);
+
+    bool ReadMetaData(unsigned char const* path, TMetaFileData& meta);
+    bool CheckMetaIntegrity(TMetaFileData const& meta, unsigned char const* path,
+                            unsigned int versionLimit);
 
 private:
     TDRMCallbacks* callbacks_;

@@ -58,6 +58,18 @@ void Camera::Rotate(float radians) {
     rotationRadians_ += radians;
 }
 
+WorldAabb Camera::VisibleWorldAabb() const {
+    const float aspect = static_cast<float>(width_) / static_cast<float>(height_);
+    const float halfH = 1.0f / zoom_;
+    const float halfW = halfH * aspect;
+    WorldAabb aabb;
+    aabb.minX = centerX_ - halfW;
+    aabb.maxX = centerX_ + halfW;
+    aabb.minY = centerY_ - halfH;
+    aabb.maxY = centerY_ + halfH;
+    return aabb;
+}
+
 std::array<float, 16> Camera::ViewProjectionMatrix() const {
     const float aspect = static_cast<float>(width_) / static_cast<float>(height_);
     const float halfH = 1.0f / zoom_;

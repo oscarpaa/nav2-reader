@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cstring>
+#include <iostream>
 #include <filesystem>
 #include <memory>
 
@@ -20,15 +21,11 @@ constexpr unsigned int kPublicKeyStride = 0xa3;
 constexpr unsigned int kPublicKeyLength = 0xa2;
 
 // Encrypted RSA public-key tables (see the header of the .inc).
-#include "drm_public_keys.inc"
+#include "key_data.inc"
 
-// 16-byte Blowfish key used once to decrypt both public-key tables.
-constexpr unsigned char kTableKey[16] = {
-    0x78, 0xa1, 0x90, 0x71, 0xf6, 0x27, 0x5d, 0x7d,
-    0xe3, 0x6a, 0x30, 0x11, 0x7a, 0x61, 0xd3, 0xae,
+constexpr unsigned char kMetaKeySalt[8] = {
+    0x21, 0x7d, 0xcc, 0xbe, 0x01, 0xdd, 0x3c, 0x99,
 };
-
-bool g_tablesDecrypted = false;
 
 std::uint32_t load32(void const* pointer)
 {
@@ -113,27 +110,6 @@ std::uint32_t TCertificateData::word_at(std::size_t offset) const
 CDRM::CDRM(TDRMCallbacks& callbacks)
     : callbacks_(&callbacks)
 {
-    // One-time decryption of the embedded public-key tables (guarded by the
-    // global iKeysDecrypted flag).
-    if (!g_tablesDecrypted) {
-        CBlowfish cipher;
-        cipher.Initialize(kTableKey);
-
-        for (int i = static_cast<int>(kPublicKeyCount) - 1; i >= 0; --i) {
-            unsigned char* entry = kRsaCerPublicModulus + i * kPublicKeyStride;
-            cipher.Process(entry, entry, kPublicKeyLength);
-        }
-        cipher.Done();
-
-        cipher.Initialize(kTableKey);
-        for (int i = static_cast<int>(kPublicKeyCount) - 1; i >= 0; --i) {
-            unsigned char* entry = kRsaDsPublicModulus + i * kPublicKeyStride;
-            cipher.Process(entry, entry, kPublicKeyLength);
-        }
-        cipher.Done();
-
-        g_tablesDecrypted = true;
-    }
 }
 
 bool CDRM::CheckV2Content(unsigned char const* path)
@@ -157,28 +133,21 @@ bool CDRM::GetPublicKey(TRSAPublicKey& key, TPublicKeyType type, unsigned int in
     if (index >= kPublicKeyCount)
         return false;
 
-    unsigned char const* table = type == TPublicKeyType::kCertificate
-                                     ? kRsaCerPublicModulus
-                                     : kRsaDsPublicModulus;
+    if (type == TPublicKeyType::kCertificate) {
+        unsigned char digest[16] = {};
+        Md5 md5;
+        md5.Update(kMetaKeySalt, sizeof(kMetaKeySalt));
+        unsigned char indexByte = static_cast<unsigned char>(index);
+        md5.Update(&indexByte, 1);
+        md5.Final(digest);
 
-    // CRC-16/CCITT over the 25 entries, most significant entry first.
-    std::uint32_t crc = 0xffff;
-    for (int entry = static_cast<int>(kPublicKeyCount) - 1; entry >= 0; --entry) {
-        for (unsigned int i = 0; i < kPublicKeyLength; ++i) {
-            crc ^= static_cast<std::uint32_t>(table[entry * kPublicKeyStride + i]) << 8;
-            for (int bit = 0; bit < 8; ++bit) {
-                if ((crc & 0x8000) != 0)
-                    crc = (0x1021 ^ (crc << 1)) & 0xffff;
-                else
-                    crc = (crc & 0x7fff) << 1;
-            }
-        }
+        for (unsigned int i = 0; i < kPublicKeyLength; ++i)
+            key.data[i] = static_cast<unsigned char>(digest[i & 0xf] ^ PubKeys2[index * kPublicKeyLength + i]);
+        key.length = kPublicKeyLength;
+        return true;
     }
 
-    if ((crc >> 8) != 0x8b && (crc >> 8) != 0xfc)
-        return false;
-
-    std::memcpy(key.data, table + index * kPublicKeyStride, kPublicKeyLength);
+    std::memcpy(key.data, PubKeys1 + index * kPublicKeyLength, kPublicKeyLength);
     key.length = kPublicKeyLength;
     return true;
 }
@@ -470,16 +439,37 @@ bool CDRM::LoadCertificate(unsigned char const* path, unsigned char const* suffi
     certificate.header = load32(buffer.data());
 
     TRSAPublicKey publicKey;
-    if (!GetPublicKey(publicKey))
-        return false;
+    if (GetPublicKey(publicKey)) {
+        CRSA rsa;
+        if (rsa.SetPublicKey(publicKey)) {
+            if (rsa.PublicDecrypt(buffer.data() + 4, static_cast<unsigned int>(length - 4),
+                                  certificate.decrypted.data(),
+                                  static_cast<unsigned int>(certificate.decrypted.size()))) {
+                return true;
+            }
+        }
+    }
 
-    CRSA rsa;
-    if (!rsa.SetPublicKey(publicKey))
-        return false;
-
-    return rsa.PublicDecrypt(buffer.data() + 4, static_cast<unsigned int>(length - 4),
-                             certificate.decrypted.data(),
-                             static_cast<unsigned int>(certificate.decrypted.size()));
+    const struct {
+        const unsigned char* data;
+        unsigned int length;
+    } dctKeys[] = {
+        {Private12_8, static_cast<unsigned int>(sizeof(Private12_8))},
+        {Private12_7, static_cast<unsigned int>(sizeof(Private12_7))},
+    };
+    for (const auto& key : dctKeys) {
+        CRSA rsa;
+        if (!rsa.SetKey(key.data, key.length))
+            continue;
+        TCertificateData candidate = certificate;
+        if (rsa.PublicDecrypt(buffer.data() + 4, static_cast<unsigned int>(length - 4),
+                              candidate.decrypted.data(),
+                              static_cast<unsigned int>(candidate.decrypted.size()))) {
+            certificate = candidate;
+            return true;
+        }
+    }
+    return false;
 }
 
 bool CDRM::GetEncryptionParameters(unsigned char const* path, unsigned char (&key)[16],
@@ -591,6 +581,108 @@ void CDRM::SetCode(unsigned int slot, TDRMCode const& code)
 {
     if (slot < codes_.size())
         codes_[slot] = code;
+}
+
+
+bool CDRM::ReadMetaData(unsigned char const* path, TMetaFileData& meta)
+{
+    meta = TMetaFileData{};
+
+    std::uintptr_t handle = 0;
+    int size = 0;
+    if (callbacks_->Open(reinterpret_cast<char const*>(path), handle, size) != 0)
+        return false;
+
+    int position = size - 4;
+    if (callbacks_->Read(handle, position, &meta.signatureLength, 4) != 0 || meta.signatureLength >= 0x401) {
+        callbacks_->Close(handle);
+        return false;
+    }
+
+    position = (position - static_cast<int>(meta.signatureLength)) - 8;
+    if (callbacks_->Read(handle, position, &meta.field80, 4) != 0) {
+        callbacks_->Close(handle);
+        return false;
+    }
+
+    int trailerStart = position - static_cast<int>(meta.field80) * 4;
+    if (meta.field80 >= 0x1c) {
+        callbacks_->Close(handle);
+        return false;
+    }
+
+    if (callbacks_->Read(handle, position + 4, &meta.keyIndex, 4) != 0
+        || callbacks_->Read(handle, position + 8, meta.signature.data(), static_cast<int>(meta.signatureLength)) != 0) {
+        callbacks_->Close(handle);
+        return false;
+    }
+
+    position = position + (-5 - static_cast<int>(meta.field80)) * 4;
+    if (callbacks_->Read(handle, position, meta.fileNameHash.data(), 0x10) != 0
+        || callbacks_->Read(handle, position + 0x10, &meta.minimumLength, 4) != 0) {
+        callbacks_->Close(handle);
+        return false;
+    }
+
+    if (meta.field80 > 0) {
+        if (callbacks_->Read(handle, trailerStart, meta.field14.data(), static_cast<int>(meta.field80 * 4)) != 0) {
+            callbacks_->Close(handle);
+            return false;
+        }
+    }
+
+    callbacks_->Close(handle);
+    return true;
+}
+
+bool CDRM::CheckMetaIntegrity(TMetaFileData const& meta, unsigned char const* path,
+                              unsigned int versionLimit)
+{
+    std::uintptr_t handle = 0;
+    int size = 0;
+    if (callbacks_->Open(reinterpret_cast<char const*>(path), handle, size) != 0)
+        return false;
+
+    Md5 md5;
+    std::size_t remaining = static_cast<std::size_t>(size) - meta.signatureLength - 4;
+    std::array<unsigned char, 0x400> buffer{};
+    while (remaining > 0) {
+        std::size_t chunk = remaining < buffer.size() ? remaining : buffer.size();
+        if (callbacks_->Read(handle, -1, buffer.data(), static_cast<int>(chunk)) != 0) {
+            callbacks_->Close(handle);
+            return false;
+        }
+        md5.Update(buffer.data(), chunk);
+        remaining -= chunk;
+    }
+    unsigned char digest[16] = {};
+    md5.Final(digest);
+    callbacks_->Close(handle);
+
+    TRSAPublicKey publicKey;
+    if (!GetPublicKey(publicKey, TPublicKeyType::kCertificate, meta.keyIndex & 0xff))
+        return false;
+
+    CRSA rsa;
+    if (!rsa.SetPublicKey(publicKey))
+        return false;
+
+    if (!rsa.Verify(meta.signature.data(), static_cast<int>(meta.signatureLength), digest, 16))
+        return false;
+
+    Md5 nameMd5;
+    char const* name = file_name(path);
+    nameMd5.Update(name, std::strlen(name));
+    unsigned char nameDigest[16] = {};
+    nameMd5.Final(nameDigest);
+
+    if (std::memcmp(meta.fileNameHash.data(), nameDigest, sizeof(nameDigest)) != 0)
+        return false;
+
+    if (versionLimit < meta.minimumLength)
+        std::cerr << "DCT is too old for this map" << std::endl;
+
+    return true;
 }
 
 } // namespace nav2

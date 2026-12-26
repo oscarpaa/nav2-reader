@@ -1,7 +1,8 @@
 // CMapGeometry.cpp - high-level road geometry reader.
 #include "nav2/CMapGeometry.hpp"
 
-#include <set>
+#include <cstdint>
+#include <unordered_set>
 #include <utility>
 
 namespace nav2 {
@@ -70,7 +71,8 @@ void CMapGeometry::ForEachSegment(
 {
     if (!Valid() || !visitor)
         return;
-    std::set<std::pair<std::uint32_t, std::uint32_t>> seen;
+    std::unordered_set<std::uint64_t> seen;
+    seen.reserve(data_.NodeCount());
     std::vector<TRoadSegment> segments;
     for (std::uint32_t nodeId = 0; nodeId < data_.NodeCount(); ++nodeId) {
         if (!GetNodeSegments(nodeId, segments))
@@ -80,7 +82,10 @@ void CMapGeometry::ForEachSegment(
             std::uint32_t to = segment.toNode;
             if (from > to)
                 std::swap(from, to);
-            if (from == to || !seen.insert({from, to}).second)
+            if (from == to)
+                continue;
+            const std::uint64_t key = (static_cast<std::uint64_t>(from) << 32) | static_cast<std::uint64_t>(to);
+            if (!seen.insert(key).second)
                 continue;
             TGeoPoint fromGeo;
             TGeoPoint toGeo;

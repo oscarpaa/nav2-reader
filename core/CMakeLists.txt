@@ -11,7 +11,6 @@ add_library(core
         src/nav2/CCityMapFile.cpp
         src/nav2/CCrPoiFile.cpp
         src/nav2/CDRM.cpp
-        src/nav2/CDRMFileProvider.cpp
         src/nav2/CDRMManager.cpp
         src/nav2/CData.cpp
         src/nav2/CDecryptStrategy.cpp
