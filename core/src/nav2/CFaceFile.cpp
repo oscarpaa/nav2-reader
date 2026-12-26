@@ -157,7 +157,8 @@ CFaceFile CFaceFile::FromBuffer(TBytes const& data)
     for (std::size_t i = 0; i < TFaceHeader::kWordCount; ++i)
         file.header_.words[i] = U32Le(data.data() + headerOffset + i * 4);
     file.version_ = file.header_.words[0];
-    file.dataOffset_ = static_cast<std::uint32_t>(headerOffset + TFaceHeader::kSize) + file.header_.words[0];
+    file.recordsStartOffset_ = static_cast<std::uint32_t>(headerOffset + TFaceHeader::kSize);
+    file.dataOffset_ = file.recordsStartOffset_ + file.header_.words[0];
 
     std::size_t const indexPos = static_cast<std::size_t>(file.dataOffset_);
     if (indexPos + 4 <= data.size()) {
@@ -240,13 +241,16 @@ std::vector<TFaceRec> CFaceFile::DecodeRecords(TBytes const& dat, TFaceMetInfo c
                 }
 
                 std::uint32_t dyCode = treePoint.Decode(reader);
+                if (dyCode == 0x400) {
+                    dyCode = treePoint.Decode(reader);
+                }
+                std::int32_t dy = static_cast<std::int32_t>(dyCode);
                 if (dyCode == 0x3ff) {
                     std::uint32_t const extraBits = met.tail3910 & 0xffu;
                     if (extraBits > 0 && extraBits <= 31)
-                        dyCode = reader.NextBits(extraBits);
+                        dy = static_cast<std::int32_t>(reader.NextBits(extraBits));
                 }
-                std::int32_t dy = static_cast<std::int32_t>(dyCode);
-                if (dyCode != 0) {
+                if (dy != 0) {
                     std::uint32_t const sign = reader.NextBits(1);
                     if (sign != 0)
                         dy = -dy;
@@ -272,30 +276,30 @@ std::vector<TFaceRec> CFaceFile::DecodeAllFaces(TBytes const& dat, TFaceMetInfo 
     if (!valid_ || !met.valid)
         return out;
 
+    std::size_t const start = static_cast<std::size_t>(recordsStartOffset_);
     std::size_t const end = static_cast<std::size_t>(dataOffset_);
-    if (end == 0 || end > dat.size())
+    if (start >= end || end > dat.size())
         return out;
 
     std::int32_t const minX = static_cast<std::int32_t>(met.tail788);
     std::int32_t const minY = static_cast<std::int32_t>(met.tail78c);
 
-    // Scan by offsets and keep records that look valid.
-    for (std::size_t off = 0; off < end && out.size() < maxRecords; off += 16) {
-        std::vector<TFaceRec> recs = DecodeRecords(dat, met, off, 1);
-        if (recs.empty())
-            continue;
-        TFaceRec const& r = recs.front();
-        if (r.pointCount < 3 || r.pointCount > 256 || r.pointCount != r.points.size() || r.type >= 512)
+    std::vector<TFaceRec> recs = DecodeRecords(dat, met, start, maxRecords);
+    out.reserve(recs.size());
+    for (TFaceRec const& r : recs) {
+        if (r.pointCount < 3 || r.pointCount > 4096 || r.pointCount != r.points.size() || r.type >= 512)
             continue;
         if (r.x < minX || r.y < minY)
             continue;
         bool ok = true;
         for (auto const& p : r.points) {
-            if (p.first < minX - 1000000 || p.second < minY - 1000000) { ok = false; break; }
+            if (p.first < minX - 1000000 || p.second < minY - 1000000) {
+                ok = false;
+                break;
+            }
         }
-        if (!ok)
-            continue;
-        out.push_back(r);
+        if (ok)
+            out.push_back(r);
     }
     return out;
 }

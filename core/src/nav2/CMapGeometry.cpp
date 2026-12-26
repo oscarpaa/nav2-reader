@@ -80,16 +80,16 @@ void CMapGeometry::ForEachSegment(
         for (TRoadSegment const& segment : segments) {
             std::uint32_t from = segment.fromNode;
             std::uint32_t to = segment.toNode;
-            if (from > to)
+            TGeoPoint fromGeo = segment.from;
+            TGeoPoint toGeo = segment.to;
+            if (from > to) {
                 std::swap(from, to);
+                std::swap(fromGeo, toGeo);
+            }
             if (from == to)
                 continue;
             const std::uint64_t key = (static_cast<std::uint64_t>(from) << 32) | static_cast<std::uint64_t>(to);
             if (!seen.insert(key).second)
-                continue;
-            TGeoPoint fromGeo;
-            TGeoPoint toGeo;
-            if (!GetNodeGeo(from, fromGeo) || !GetNodeGeo(to, toGeo))
                 continue;
             TRoadSegment oriented;
             oriented.from = fromGeo;

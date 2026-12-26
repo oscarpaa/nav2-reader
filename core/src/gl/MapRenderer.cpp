@@ -161,6 +161,9 @@ void MapRenderer::DrawFrame() {
     glUseProgram(program_);
     glUniformMatrix4fv(uMvp_, 1, GL_FALSE, mvp.data());
 
+    std::vector<const GpuLayer*> fillLayers;
+    std::vector<const GpuLayer*> lineLayers;
+
     for (const GpuTile& tile : tiles_) {
         WorldAabb tileAabb{tile.minX, tile.minY, tile.maxX, tile.maxY};
         if (!view.Intersects(tileAabb))
@@ -171,22 +174,38 @@ void MapRenderer::DrawFrame() {
                 continue;
             if (zoomBucket < layer.minZoom)
                 continue;
-
-            glUniform4f(uColor_, layer.color.r, layer.color.g, layer.color.b, layer.color.a);
-            glBindVertexArray(layer.vao);
-            if (layer.kind == LayerKind::Fill) {
-                if (layer.ibo != 0)
-                    glDrawElements(GL_TRIANGLES, layer.indexCount, GL_UNSIGNED_SHORT, nullptr);
-                else
-                    glDrawArrays(GL_TRIANGLES, 0, layer.indexCount);
-            } else {
-                if (layer.ibo != 0)
-                    glDrawElements(GL_LINES, layer.indexCount, GL_UNSIGNED_SHORT, nullptr);
-                else
-                    glDrawArrays(GL_LINES, 0, layer.indexCount);
-            }
+            if (layer.kind == LayerKind::Fill)
+                fillLayers.push_back(&layer);
+            else
+                lineLayers.push_back(&layer);
         }
     }
+
+    std::sort(lineLayers.begin(), lineLayers.end(),
+              [](const GpuLayer* a, const GpuLayer* b) {
+                  return a->minZoom > b->minZoom;
+              });
+
+    auto drawLayer = [&](const GpuLayer& layer) {
+        glUniform4f(uColor_, layer.color.r, layer.color.g, layer.color.b, layer.color.a);
+        glBindVertexArray(layer.vao);
+        if (layer.kind == LayerKind::Fill) {
+            if (layer.ibo != 0)
+                glDrawElements(GL_TRIANGLES, layer.indexCount, GL_UNSIGNED_SHORT, nullptr);
+            else
+                glDrawArrays(GL_TRIANGLES, 0, layer.indexCount);
+        } else {
+            if (layer.ibo != 0)
+                glDrawElements(GL_LINES, layer.indexCount, GL_UNSIGNED_SHORT, nullptr);
+            else
+                glDrawArrays(GL_LINES, 0, layer.indexCount);
+        }
+    };
+
+    for (const GpuLayer* layer : fillLayers)
+        drawLayer(*layer);
+    for (const GpuLayer* layer : lineLayers)
+        drawLayer(*layer);
 
     glBindVertexArray(0);
     glUseProgram(0);

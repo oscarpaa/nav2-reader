@@ -67,6 +67,7 @@ public:
 
     bool Valid() const { return valid_; }
     std::uint32_t Version() const { return version_; }
+    std::uint32_t RecordsStartOffset() const { return recordsStartOffset_; }
     std::uint32_t DataOffset() const { return dataOffset_; }
     TFaceHeader const& Header() const { return header_; }
     std::vector<std::uint32_t> const& IndexWords() const { return indexWords_; }
@@ -78,6 +79,7 @@ public:
 private:
     bool valid_ = false;
     std::uint32_t version_ = 0;
+    std::uint32_t recordsStartOffset_ = 0;
     std::uint32_t dataOffset_ = 0;
     TFaceHeader header_{};
     std::vector<std::uint32_t> indexWords_;

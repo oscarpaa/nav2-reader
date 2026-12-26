@@ -49,8 +49,8 @@ void Camera::Zoom(float factor, float /*centerX*/, float /*centerY*/) {
     if (zoom_ < 0.01f) {
         zoom_ = 0.01f;
     }
-    if (zoom_ > 1000.0f) {
-        zoom_ = 1000.0f;
+    if (zoom_ > 10000.0f) {
+        zoom_ = 10000.0f;
     }
 }
 

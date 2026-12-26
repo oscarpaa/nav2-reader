@@ -213,7 +213,9 @@ bool CLineFile::GetUptoIDs(TNodeRec const& node,
         std::uint32_t delta = info_.deltaTree.Decode(reader);
         if (delta == info_.deltaEscape)
             delta = reader.NextBits(info_.rawDeltaBits);
-        std::uint32_t const target = node.id + delta;
+        if (backward && delta > node.id)
+            return false;
+        std::uint32_t const target = backward ? (node.id - delta) : (node.id + delta);
         out.push_back(TLineEnd{backward, delta, target});
     }
     if (endBit)

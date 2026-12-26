@@ -348,19 +348,30 @@ bool PointInTri(const MapPoint& p, const MapPoint& a, const MapPoint& b, const M
     return !(hasNeg && hasPos);
 }
 
-std::vector<std::uint16_t> TriangulatePolygon(const std::vector<MapPoint>& points) {
+std::vector<std::uint16_t> TriangulatePolygon(std::vector<MapPoint> points) {
     std::vector<std::uint16_t> indices;
     if (points.size() < 3)
         return indices;
+
+    float area2 = 0.0f;
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const MapPoint& p0 = points[i];
+        const MapPoint& p1 = points[(i + 1) % points.size()];
+        area2 += p0.x * p1.y - p1.x * p0.y;
+    }
+    if (std::abs(area2) < 1e-12f)
+        return indices;
+    if (area2 < 0.0f)
+        std::reverse(points.begin(), points.end());
 
     std::vector<std::uint16_t> remaining;
     remaining.reserve(points.size());
     for (std::uint16_t i = 0; i < points.size(); ++i)
         remaining.push_back(i);
 
-    int guard = 0;
+    std::size_t noEarCount = 0;
     std::size_t i = 0;
-    while (remaining.size() > 3 && guard < static_cast<int>(points.size() * points.size())) {
+    while (remaining.size() > 3 && noEarCount < remaining.size()) {
         const std::size_t n = remaining.size();
         const std::size_t i0 = remaining[(i + n - 1) % n];
         const std::size_t i1 = remaining[i % n];
@@ -389,10 +400,11 @@ std::vector<std::uint16_t> TriangulatePolygon(const std::vector<MapPoint>& point
             remaining.erase(remaining.begin() + static_cast<long>(i % n));
             if (i >= remaining.size())
                 i = 0;
+            noEarCount = 0;
         } else {
             i = (i + 1) % n;
+            ++noEarCount;
         }
-        ++guard;
     }
 
     if (remaining.size() == 3) {
@@ -405,18 +417,20 @@ std::vector<std::uint16_t> TriangulatePolygon(const std::vector<MapPoint>& point
 
 Color RoadColor(std::uint8_t roadClass) {
     switch (roadClass) {
-    case 0: return {0.95f, 0.55f, 0.20f, 1.0f};
-    case 1: return {0.96f, 0.74f, 0.28f, 1.0f};
-    case 2: return {0.98f, 0.90f, 0.45f, 1.0f};
-    default: return {0.75f, 0.75f, 0.72f, 1.0f};
+    case 0: return {0.92f, 0.45f, 0.18f, 1.0f};
+    case 1: return {0.96f, 0.68f, 0.22f, 1.0f};
+    case 2: return {0.98f, 0.88f, 0.42f, 1.0f};
+    case 3: return {0.96f, 0.96f, 0.94f, 1.0f};
+    default: return {0.80f, 0.80f, 0.78f, 1.0f};
     }
 }
 
 int RoadMinZoom(std::uint8_t roadClass) {
     switch (roadClass) {
     case 0: return -10;
-    case 1: return -2;
-    case 2: return 0;
+    case 1: return -4;
+    case 2: return -1;
+    case 3: return 1;
     default: return 2;
     }
 }
@@ -438,7 +452,8 @@ void AddLineToTile(MapTile& tile, const MapPoint& a, const MapPoint& b, Color co
     MapLayer* layer = nullptr;
     for (MapLayer& l : tile.layers) {
         if (l.kind == LayerKind::Line && l.minZoom == minZoom
-            && l.color.r == color.r && l.color.g == color.g && l.color.b == color.b && l.color.a == color.a) {
+            && l.color.r == color.r && l.color.g == color.g && l.color.b == color.b && l.color.a == color.a
+            && l.vertices.size() + 2 <= 65535) {
             layer = &l;
             break;
         }
@@ -451,14 +466,12 @@ void AddLineToTile(MapTile& tile, const MapPoint& a, const MapPoint& b, Color co
         tile.layers.push_back(std::move(l));
         layer = &tile.layers.back();
     }
-    if (layer->vertices.size() + 2 > 65535)
-        return;
     layer->vertices.push_back(a);
     layer->vertices.push_back(b);
 }
 
 void AddPolygonToTile(MapTile& tile, const std::vector<MapPoint>& points, Color color, int minZoom) {
-    if (points.size() < 3 || points.size() > 300)
+    if (points.size() < 3 || points.size() > 512)
         return;
 
     std::vector<std::uint16_t> localIndices = TriangulatePolygon(points);
@@ -468,7 +481,8 @@ void AddPolygonToTile(MapTile& tile, const std::vector<MapPoint>& points, Color 
     MapLayer* layer = nullptr;
     for (MapLayer& l : tile.layers) {
         if (l.kind == LayerKind::Fill && l.minZoom == minZoom
-            && l.color.r == color.r && l.color.g == color.g && l.color.b == color.b && l.color.a == color.a) {
+            && l.color.r == color.r && l.color.g == color.g && l.color.b == color.b && l.color.a == color.a
+            && l.vertices.size() + points.size() <= 65535) {
             layer = &l;
             break;
         }
@@ -482,8 +496,6 @@ void AddPolygonToTile(MapTile& tile, const std::vector<MapPoint>& points, Color 
         layer = &tile.layers.back();
     }
 
-    if (layer->vertices.size() + points.size() > 65535)
-        return;
     const auto base = static_cast<std::uint16_t>(layer->vertices.size());
     for (const MapPoint& p : points)
         layer->vertices.push_back(p);
@@ -533,9 +545,17 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
     std::vector<SegmentData> segments;
     segments.reserve(200000);
 
-    const std::size_t maxSegments = 200000;
+    std::cerr << "Decoding road segments (nodes=" << geom.NodeCount() << ")..." << std::endl;
+    const std::size_t maxSegments = 800000;
+    const std::size_t maxMinorSegments = 300000;
     std::size_t count = 0;
+    std::size_t minorCount = 0;
     geom.ForEachSegment([&](const nav2::TRoadSegment& seg) {
+        if (seg.roadClass >= 3) {
+            if (minorCount >= maxMinorSegments)
+                return count < maxSegments;
+            ++minorCount;
+        }
         const float x0 = static_cast<float>(seg.from.longitude);
         const float y0 = static_cast<float>(seg.from.latitude);
         const float x1 = static_cast<float>(seg.to.longitude);
@@ -550,61 +570,14 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
         minY_ = std::min(minY_, std::min(y0, y1));
         maxX_ = std::max(maxX_, std::max(x0, x1));
         maxY_ = std::max(maxY_, std::max(y0, y1));
-        segments.push_back({x0, y0, x1, y1, seg.roadClass});
+        segments.push_back({x0, y0, x1, y1, static_cast<std::uint8_t>(seg.roadClass)});
         ++count;
         return count < maxSegments;
     });
 
     std::vector<FaceData> faces;
-    const std::filesystem::path facesDat = dir / "faces.dat";
-    const std::filesystem::path facesMet = dir / "faces.met";
-    if (std::filesystem::exists(facesDat) && std::filesystem::exists(facesMet)) {
-        const nav2::TFaceMetInfo met = nav2::CFaceFile::ParseMetFile(facesMet.string());
-        nav2::CFaceFile faceFile = nav2::CFaceFile::FromFile(facesDat.string());
-        if (faceFile.Valid() && met.valid) {
-            const nav2::TBytes faceBytes = ReadBytes(facesDat);
-            const std::int32_t minFx = static_cast<std::int32_t>(met.tail788);
-            const std::int32_t minFy = static_cast<std::int32_t>(met.tail78c);
-            const std::size_t end = static_cast<std::size_t>(faceFile.DataOffset());
-            const std::size_t limit = std::min(end, faceBytes.size());
-            const std::size_t maxFaces = 1500;
-            std::size_t attempts = 0;
-            const std::size_t maxAttempts = 60000;
-
-            for (std::size_t off = 0; off < limit && faces.size() < maxFaces && attempts < maxAttempts; off += 64) {
-                ++attempts;
-                std::vector<nav2::TFaceRec> recs = nav2::CFaceFile::DecodeRecords(faceBytes, met, off, 1);
-                if (recs.empty())
-                    continue;
-                const nav2::TFaceRec& rec = recs.front();
-                if (rec.pointCount < 3 || rec.pointCount > 256 || rec.pointCount != rec.points.size() || rec.type >= 512)
-                    continue;
-                if (rec.x < minFx || rec.y < minFy)
-                    continue;
-
-                FaceData face;
-                face.type = rec.type;
-                face.points.reserve(rec.points.size());
-                bool ok = true;
-                for (const auto& p : rec.points) {
-                    const nav2::TGeoPoint gp = nav2::CGeoProjection::ToGeo(p.first, p.second);
-                    const float x = static_cast<float>(gp.longitude);
-                    const float y = static_cast<float>(gp.latitude);
-                    if (x < -180.0f || x > 180.0f || y < -90.0f || y > 90.0f) {
-                        ok = false;
-                        break;
-                    }
-                    minX_ = std::min(minX_, x);
-                    minY_ = std::min(minY_, y);
-                    maxX_ = std::max(maxX_, x);
-                    maxY_ = std::max(maxY_, y);
-                    face.points.push_back(MapPoint{x, y});
-                }
-                if (ok && face.points.size() >= 3)
-                    faces.push_back(std::move(face));
-            }
-        }
-    }
+    // Note: faces.dat uses a quad-tree spatial index with per-quad bounds and
+    // second-order delta coding; keep it disabled until quad-tree decoding is implemented.
 
     if (segments.empty() && faces.empty()) {
         std::cerr << "No map geometry loaded" << std::endl;
@@ -649,7 +622,7 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
         if (tc.x < minTile.x || tc.x > maxTile.x || tc.y < minTile.y || tc.y > maxTile.y)
             continue;
         MapTile& tile = tiles_[FlatTileIndex(tc.x, tc.y, minTile.x, minTile.y, tilesX)];
-        // Fill rendering disabled until face types are classified.
+        AddPolygonToTile(tile, face.points, FaceColor(face.type), FaceMinZoom(face.type));
 
         float minPx = face.points[0].x, maxPx = face.points[0].x;
         float minPy = face.points[0].y, maxPy = face.points[0].y;
@@ -659,7 +632,7 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
         }
         const float extent = std::max(maxPx - minPx, maxPy - minPy);
         if (extent >= 0.05f) {
-            const Color borderColor{0.20f, 0.20f, 0.25f, 1.0f};
+            const Color borderColor{0.60f, 0.62f, 0.58f, 0.7f};
             for (std::size_t i = 0; i < face.points.size(); ++i) {
                 const MapPoint& a = face.points[i];
                 const MapPoint& b = face.points[(i + 1) % face.points.size()];

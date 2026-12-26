@@ -44,10 +44,15 @@ TBytes CMetaFile::Decode(TBytes const& encrypted, TCode const& code)
     for (std::size_t i = 0; i < code.size(); ++i)
         key[i] = code[i];
 
+    constexpr std::size_t kBlockSize = 0x400;
     CBlowfish cipher;
-    cipher.Initialize(*reinterpret_cast<unsigned char (*)[kCodeSize]>(key));
-    cipher.Process(out.data(), out.data(), out.size());
-    cipher.Done();
+    for (std::size_t offset = 0; offset < out.size(); offset += kBlockSize) {
+        std::size_t const chunk = std::min(kBlockSize, out.size() - offset);
+        cipher.Initialize(*reinterpret_cast<unsigned char (*)[kCodeSize]>(key));
+        cipher.Process(out.data() + offset, out.data() + offset,
+                       static_cast<unsigned int>(chunk));
+        cipher.Done();
+    }
     return out;
 }
 
