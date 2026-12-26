@@ -213,6 +213,8 @@ std::vector<TFaceRec> CFaceFile::DecodeRecords(TBytes const& dat, TFaceMetInfo c
             TFaceRec rec;
             rec.type = treeType.Decode(reader);
             rec.pointCount = treeCount.Decode(reader);
+            if (rec.pointCount == 0 || rec.pointCount > 4096)
+                break;
 
             std::int32_t px = baseX + static_cast<std::int32_t>(bitsX == 0 ? 0 : reader.NextBits(bitsX));
             std::int32_t py = baseY + static_cast<std::int32_t>(bitsY == 0 ? 0 : reader.NextBits(bitsY));
@@ -220,10 +222,9 @@ std::vector<TFaceRec> CFaceFile::DecodeRecords(TBytes const& dat, TFaceMetInfo c
             rec.y = py;
             rec.points.push_back({px, py});
 
-            for (std::uint32_t p = 1; p < rec.pointCount && p < 512; ++p) {
+            for (std::uint32_t p = 1; p < rec.pointCount && p < 4096; ++p) {
                 std::uint32_t dxCode = treePoint.Decode(reader);
                 if (dxCode == 0x400) {
-                    // Marker/index entry in the original format.
                     dxCode = treePoint.Decode(reader);
                 }
                 std::int32_t dx = static_cast<std::int32_t>(dxCode);
@@ -232,7 +233,6 @@ std::vector<TFaceRec> CFaceFile::DecodeRecords(TBytes const& dat, TFaceMetInfo c
                     if (extraBits > 0 && extraBits <= 31)
                         dx = static_cast<std::int32_t>(reader.NextBits(extraBits));
                 }
-                // Sign bit for delta X.
                 if (dx != 0) {
                     std::uint32_t const sign = reader.NextBits(1);
                     if (sign != 0)
@@ -258,11 +258,44 @@ std::vector<TFaceRec> CFaceFile::DecodeRecords(TBytes const& dat, TFaceMetInfo c
             }
 
             out.push_back(rec);
-            if (rec.type == 0 && rec.pointCount == 0)
-                break;
         }
     } catch (std::exception const&) {
         // Best-effort decoding: return records decoded so far.
+    }
+    return out;
+}
+
+std::vector<TFaceRec> CFaceFile::DecodeAllFaces(TBytes const& dat, TFaceMetInfo const& met,
+                                                std::size_t maxRecords) const
+{
+    std::vector<TFaceRec> out;
+    if (!valid_ || !met.valid)
+        return out;
+
+    std::size_t const end = static_cast<std::size_t>(dataOffset_);
+    if (end == 0 || end > dat.size())
+        return out;
+
+    std::int32_t const minX = static_cast<std::int32_t>(met.tail788);
+    std::int32_t const minY = static_cast<std::int32_t>(met.tail78c);
+
+    // Scan by offsets and keep records that look valid.
+    for (std::size_t off = 0; off < end && out.size() < maxRecords; off += 16) {
+        std::vector<TFaceRec> recs = DecodeRecords(dat, met, off, 1);
+        if (recs.empty())
+            continue;
+        TFaceRec const& r = recs.front();
+        if (r.pointCount < 3 || r.pointCount > 256 || r.pointCount != r.points.size() || r.type >= 512)
+            continue;
+        if (r.x < minX || r.y < minY)
+            continue;
+        bool ok = true;
+        for (auto const& p : r.points) {
+            if (p.first < minX - 1000000 || p.second < minY - 1000000) { ok = false; break; }
+        }
+        if (!ok)
+            continue;
+        out.push_back(r);
     }
     return out;
 }
