@@ -1,6 +1,7 @@
 // CMapGeometry.hpp - high-level road geometry reader in geographic coordinates.
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -49,7 +50,8 @@ public:
     /// Visits every road segment once, oriented so fromNode <= toNode.
     /// Returning false from `visitor` stops the iteration.
     void ForEachSegment(
-        std::function<bool(TRoadSegment const&)> const& visitor) const;
+        std::function<bool(TRoadSegment const&)> const& visitor,
+        std::atomic<bool> const* stopRequested = nullptr) const;
 
 private:
     TBytes meta_;

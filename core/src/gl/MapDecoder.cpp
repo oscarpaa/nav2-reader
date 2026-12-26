@@ -641,7 +641,7 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
                 BuildTiles(segments);
             }
             return count < maxSegments;
-        });
+        }, &stopRequested_);
 
         if (!stopRequested_.load()) {
             SaveSegmentCache(cachePath, segments, minX_, minY_, maxX_, maxY_);

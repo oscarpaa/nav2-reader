@@ -81,13 +81,16 @@ bool CMapGeometry::GetNodeSegments(std::uint32_t nodeId,
 }
 
 void CMapGeometry::ForEachSegment(
-    std::function<bool(TRoadSegment const&)> const& visitor) const
+    std::function<bool(TRoadSegment const&)> const& visitor,
+    std::atomic<bool> const* stopRequested) const
 {
     if (!Valid() || !visitor)
         return;
     std::vector<TRoadSegment> segments;
     segments.reserve(8);
     for (std::uint32_t nodeId = 0; nodeId < data_.NodeCount(); ++nodeId) {
+        if (stopRequested != nullptr && stopRequested->load())
+            return;
         if (!GetNodeSegments(nodeId, segments))
             continue;
         for (TRoadSegment const& segment : segments) {

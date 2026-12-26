@@ -179,7 +179,6 @@ int main(int argc, char** argv) {
     }
 
     decoder.RequestStop();
-    glfwHideWindow(window);
     while (!loaded.load()) {
         glfwPollEvents();
         glfwWaitEventsTimeout(0.05);
