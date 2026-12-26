@@ -503,6 +503,58 @@ void AddPolygonToTile(MapTile& tile, const std::vector<MapPoint>& points, Color 
         layer->indices.push_back(static_cast<std::uint16_t>(base + idx));
 }
 
+struct SegmentData {
+    float x0, y0, x1, y1;
+    std::uint8_t roadClass;
+};
+struct FaceData {
+    std::vector<MapPoint> points;
+    std::uint32_t type;
+};
+
+struct SegmentCacheHeader {
+    char magic[8];
+    std::uint32_t version;
+    std::uint32_t count;
+    float minX;
+    float minY;
+    float maxX;
+    float maxY;
+};
+
+bool LoadSegmentCache(const std::filesystem::path& cachePath, std::vector<SegmentData>& segments,
+                      float& minX, float& minY, float& maxX, float& maxY)
+{
+    std::ifstream in(cachePath, std::ios::binary);
+    if (!in)
+        return false;
+    SegmentCacheHeader h{};
+    in.read(reinterpret_cast<char*>(&h), sizeof(h));
+    if (!in || std::memcmp(h.magic, "N2SEGS1", 7) != 0 || h.version != 1)
+        return false;
+    segments.resize(h.count);
+    in.read(reinterpret_cast<char*>(segments.data()), static_cast<std::streamsize>(static_cast<std::size_t>(h.count) * sizeof(SegmentData)));
+    if (!in)
+        return false;
+    minX = h.minX; minY = h.minY; maxX = h.maxX; maxY = h.maxY;
+    return true;
+}
+
+void SaveSegmentCache(const std::filesystem::path& cachePath, const std::vector<SegmentData>& segments,
+                      float minX, float minY, float maxX, float maxY)
+{
+    std::ofstream out(cachePath, std::ios::binary | std::ios::trunc);
+    if (!out)
+        return;
+    SegmentCacheHeader h{};
+    std::memcpy(h.magic, "N2SEGS1", 7);
+    h.version = 1;
+    h.count = static_cast<std::uint32_t>(segments.size());
+    h.minX = minX; h.minY = minY; h.maxX = maxX; h.maxY = maxY;
+    out.write(reinterpret_cast<const char*>(&h), sizeof(h));
+    out.write(reinterpret_cast<const char*>(segments.data()), static_cast<std::streamsize>(segments.size() * sizeof(SegmentData)));
+}
+
 } // namespace
 
 bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
@@ -518,62 +570,60 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
         return false;
     }
 
-    nav2::TBytes cnode = ReadBytes(dir / "cnode.dat");
-    nav2::TBytes cline = ReadBytes(dir / "cline.dat");
-    nav2::TBytes meta = LoadMeta(dir, ttgoBifPath);
-    if (cnode.empty() || cline.empty() || meta.empty()) {
-        std::cerr << "Failed to load map files from: " << dir << std::endl;
-        std::cerr << "cnode=" << cnode.size() << " cline=" << cline.size() << " meta=" << meta.size() << std::endl;
-        return false;
-    }
-
-    nav2::CMapGeometry geom(std::move(meta), std::move(cnode), std::move(cline));
-    if (!geom.Valid()) {
-        std::cerr << "Invalid map geometry" << std::endl;
-        return false;
-    }
-
-    struct SegmentData {
-        float x0, y0, x1, y1;
-        std::uint8_t roadClass;
-    };
-    struct FaceData {
-        std::vector<MapPoint> points;
-        std::uint32_t type;
-    };
-
     std::vector<SegmentData> segments;
-    segments.reserve(200000);
+    const std::filesystem::path cachePath = dir / ".nav2_segments_cache.bin";
+    if (LoadSegmentCache(cachePath, segments, minX_, minY_, maxX_, maxY_)) {
+        std::cerr << "Loaded segment cache: " << cachePath << " (" << segments.size() << " segments)" << std::endl;
+    } else {
+        nav2::TBytes cnode = ReadBytes(dir / "cnode.dat");
+        nav2::TBytes cline = ReadBytes(dir / "cline.dat");
+        nav2::TBytes meta = LoadMeta(dir, ttgoBifPath);
+        if (cnode.empty() || cline.empty() || meta.empty()) {
+            std::cerr << "Failed to load map files from: " << dir << std::endl;
+            std::cerr << "cnode=" << cnode.size() << " cline=" << cline.size() << " meta=" << meta.size() << std::endl;
+            return false;
+        }
 
-    std::cerr << "Decoding road segments (nodes=" << geom.NodeCount() << ")..." << std::endl;
-    const std::size_t maxSegments = 800000;
-    const std::size_t maxMinorSegments = 300000;
-    std::size_t count = 0;
-    std::size_t minorCount = 0;
-    geom.ForEachSegment([&](const nav2::TRoadSegment& seg) {
-        if (seg.roadClass >= 3) {
-            if (minorCount >= maxMinorSegments)
+        nav2::CMapGeometry geom(std::move(meta), std::move(cnode), std::move(cline));
+        if (!geom.Valid()) {
+            std::cerr << "Invalid map geometry" << std::endl;
+            return false;
+        }
+
+        segments.reserve(200000);
+        std::cerr << "Decoding road segments (nodes=" << geom.NodeCount() << ")..." << std::endl;
+        const std::size_t maxSegments = 800000;
+        const std::size_t maxMinorSegments = 300000;
+        std::size_t count = 0;
+        std::size_t minorCount = 0;
+        geom.ForEachSegment([&](const nav2::TRoadSegment& seg) {
+            if (seg.roadClass >= 3) {
+                if (minorCount >= maxMinorSegments)
+                    return count < maxSegments;
+                ++minorCount;
+            }
+            const float x0 = static_cast<float>(seg.from.longitude);
+            const float y0 = static_cast<float>(seg.from.latitude);
+            const float x1 = static_cast<float>(seg.to.longitude);
+            const float y1 = static_cast<float>(seg.to.latitude);
+
+            if (x0 < -180.0f || x0 > 180.0f || x1 < -180.0f || x1 > 180.0f
+                || y0 < -90.0f || y0 > 90.0f || y1 < -90.0f || y1 > 90.0f) {
                 return count < maxSegments;
-            ++minorCount;
-        }
-        const float x0 = static_cast<float>(seg.from.longitude);
-        const float y0 = static_cast<float>(seg.from.latitude);
-        const float x1 = static_cast<float>(seg.to.longitude);
-        const float y1 = static_cast<float>(seg.to.latitude);
+            }
 
-        if (x0 < -180.0f || x0 > 180.0f || x1 < -180.0f || x1 > 180.0f
-            || y0 < -90.0f || y0 > 90.0f || y1 < -90.0f || y1 > 90.0f) {
+            minX_ = std::min(minX_, std::min(x0, x1));
+            minY_ = std::min(minY_, std::min(y0, y1));
+            maxX_ = std::max(maxX_, std::max(x0, x1));
+            maxY_ = std::max(maxY_, std::max(y0, y1));
+            segments.push_back({x0, y0, x1, y1, static_cast<std::uint8_t>(seg.roadClass)});
+            ++count;
             return count < maxSegments;
-        }
+        });
 
-        minX_ = std::min(minX_, std::min(x0, x1));
-        minY_ = std::min(minY_, std::min(y0, y1));
-        maxX_ = std::max(maxX_, std::max(x0, x1));
-        maxY_ = std::max(maxY_, std::max(y0, y1));
-        segments.push_back({x0, y0, x1, y1, static_cast<std::uint8_t>(seg.roadClass)});
-        ++count;
-        return count < maxSegments;
-    });
+        SaveSegmentCache(cachePath, segments, minX_, minY_, maxX_, maxY_);
+        std::cerr << "Saved segment cache: " << cachePath << " (" << segments.size() << " segments)" << std::endl;
+    }
 
     std::vector<FaceData> faces;
     // Note: faces.dat uses a quad-tree spatial index with per-quad bounds and
