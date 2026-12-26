@@ -188,35 +188,49 @@ bool CLineFile::GetUptoIDs(TNodeRec const& node,
                            std::vector<TLineEnd>& out,
                            std::int64_t* endBit) const
 {
-    out.clear();
+    auto tryDecode = [&](std::int64_t bitPosition, std::vector<TLineEnd>& result,
+                         std::int64_t* resultEnd) -> bool {
+        result.clear();
+        if (bitPosition < 0)
+            return false;
+
+        std::size_t const byteOffset = static_cast<std::size_t>(bitPosition >> 3);
+        if (byteOffset + 0x20 >= cline_.size())
+            return false;
+
+        CBitReader32 reader(cline_.data(), cline_.size(), byteOffset,
+                            static_cast<std::size_t>(bitPosition & 7));
+        std::uint32_t const count = info_.countTree.Decode(reader);
+        if (count < 1 || count > kMaxLinesPerNode)
+            return false;
+
+        result.reserve(count);
+        for (std::uint32_t i = 0; i < count; ++i) {
+            bool const backward = reader.NextBits(1) != 0;
+            std::uint32_t delta = info_.deltaTree.Decode(reader);
+            if (delta == info_.deltaEscape)
+                delta = reader.NextBits(info_.rawDeltaBits);
+            std::uint32_t const target = backward ? (node.id - delta) : (node.id + delta);
+            if (backward && delta > node.id)
+                return false;
+            result.push_back(TLineEnd{backward, delta, target});
+        }
+        if (resultEnd)
+            *resultEnd = static_cast<std::int64_t>(reader.BitPosition());
+        return true;
+    };
+
     std::int64_t const bitPosition = LineFileBitPosition(node);
-    if (bitPosition < 0)
-        return false;
+    if (tryDecode(bitPosition, out, endBit))
+        return true;
 
-    std::size_t const byteOffset = static_cast<std::size_t>(bitPosition >> 3);
-    if (byteOffset + 0x20 >= cline_.size())
-        return false;
-
-    CBitReader32 reader(cline_.data(), cline_.size(), byteOffset,
-                        static_cast<std::size_t>(bitPosition & 7));
-    std::uint32_t const count = info_.countTree.Decode(reader);
-    if (count < 1 || count > kMaxLinesPerNode)
-        return false;
-
-    out.reserve(count);
-    for (std::uint32_t i = 0; i < count; ++i) {
-        bool const backward = reader.NextBits(1) != 0;
-        std::uint32_t delta = info_.deltaTree.Decode(reader);
-        if (delta == info_.deltaEscape)
-            delta = reader.NextBits(info_.rawDeltaBits);
-        std::uint32_t const target = backward ? (node.id - delta) : (node.id + delta);
-        if (backward && delta > node.id)
-            continue;
-        out.push_back(TLineEnd{backward, delta, target});
+    for (std::int64_t delta = 1; delta <= 64; ++delta) {
+        if (tryDecode(bitPosition + delta, out, endBit))
+            return true;
+        if (bitPosition - delta >= 0 && tryDecode(bitPosition - delta, out, endBit))
+            return true;
     }
-    if (endBit)
-        *endBit = static_cast<std::int64_t>(reader.BitPosition());
-    return true;
+    return false;
 }
 
 bool CLineFile::GetLineProperties(TNodeRec const& node,
