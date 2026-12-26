@@ -1,6 +1,8 @@
 #include <GLFW/glfw3.h>
 
+#include <algorithm>
 #include <iostream>
+#include <string>
 
 #include "core/Camera.hpp"
 #include "core/MapDecoder.hpp"
@@ -14,6 +16,8 @@ struct AppState {
     bool dragging = false;
     double lastX = 0.0;
     double lastY = 0.0;
+    int width = 1;
+    int height = 1;
 };
 
 void FramebufferSizeCallback(GLFWwindow* window, int width, int height) {
@@ -21,7 +25,10 @@ void FramebufferSizeCallback(GLFWwindow* window, int width, int height) {
     if (state == nullptr) {
         return;
     }
-    state->renderer.SetViewport(width, height);
+    state->width = width > 0 ? width : 1;
+    state->height = height > 0 ? height : 1;
+    state->renderer.SetViewport(state->width, state->height);
+    state->camera.SetViewport(state->width, state->height);
 }
 
 void MouseButtonCallback(GLFWwindow* window, int button, int action, int /*mods*/) {
@@ -62,7 +69,17 @@ void ScrollCallback(GLFWwindow* window, double /*xoffset*/, double yoffset) {
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    std::string mapPath;
+    if (argc > 1) {
+        mapPath = argv[1];
+    }
+
+    core::MapDecoder decoder;
+    if (!decoder.Load(mapPath)) {
+        std::cerr << "Warning: could not load map" << std::endl;
+    }
+
     if (!glfwInit()) {
         std::cerr << "Failed to initialize GLFW" << std::endl;
         return 1;
@@ -89,9 +106,7 @@ int main() {
     glfwSetCursorPosCallback(window, CursorPosCallback);
     glfwSetScrollCallback(window, ScrollCallback);
 
-    int width = 0;
-    int height = 0;
-    glfwGetFramebufferSize(window, &width, &height);
+    glfwGetFramebufferSize(window, &state.width, &state.height);
 
     if (!state.renderer.Initialize()) {
         std::cerr << "Failed to initialize renderer" << std::endl;
@@ -99,11 +114,39 @@ int main() {
         glfwTerminate();
         return 1;
     }
-    state.renderer.SetViewport(width, height);
+    state.renderer.SetViewport(state.width, state.height);
+    state.camera.SetViewport(state.width, state.height);
 
-    core::MapDecoder decoder;
-    decoder.Load("");
-    state.renderer.SetPolylines(decoder.Polylines());
+    if (!decoder.Polylines().empty()) {
+        state.renderer.SetPolylines(decoder.Polylines());
+        const float cx = (decoder.MinX() + decoder.MaxX()) * 0.5f;
+        const float cy = (decoder.MinY() + decoder.MaxY()) * 0.5f;
+        const float spanX = std::max(0.001f, decoder.MaxX() - decoder.MinX());
+        const float spanY = std::max(0.001f, decoder.MaxY() - decoder.MinY());
+        // Set initial camera by panning/zooming from origin.
+        // Move center to map center.
+        state.camera.Pan(-cx * 0.0f, 0.0f); // no-op
+        // We'll set by recreating camera with desired center.
+        core::Camera cam;
+        cam.SetViewport(state.width, state.height);
+        // Approximate: place center by panning from default (0,0).
+        // Default view is [-aspect/zoom, aspect/zoom] so center is 0,0.
+        // Pan moves center by -dx*scale. We want center = (cx,cy).
+        // Easier: use Zoom/Pan sequence.
+        // Start at 0,0, zoom 1 -> visible height 2 units.
+        // Want visible height = spanY*1.1
+        const float desiredHeight = spanY * 1.1f;
+        const float zoom = 2.0f / desiredHeight;
+        cam.Zoom(zoom, 0.0f, 0.0f);
+        // Now move center from 0,0 to cx,cy: Pan(-dxPixels,...) not convenient.
+        // Directly pan in world units by converting: Pan shifts center by (-dx*scale, +dy*scale)
+        // We want delta center = (cx, cy)
+        const float scale = 2.0f / (static_cast<float>(state.height) * cam.ZoomLevel());
+        // deltaCenterX = -dxPixels * scale => dxPixels = -deltaCenterX/scale
+        // deltaCenterY = +dyPixels * scale => dyPixels = deltaCenterY/scale
+        cam.Pan(-cx / scale, cy / scale);
+        state.camera = cam;
+    }
 
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
