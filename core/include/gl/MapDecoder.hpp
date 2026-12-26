@@ -61,6 +61,8 @@ public:
     bool HasUpdate() const { return dirty_.load(); }
     std::vector<MapTile> TakeTilesSnapshot();
     void GetBounds(float& minX, float& minY, float& maxX, float& maxY) const;
+    void RequestStop() { stopRequested_.store(true); }
+    bool StopRequested() const { return stopRequested_.load(); }
 
 private:
     void BuildTiles(const std::vector<SegmentData>& segments);
@@ -72,6 +74,7 @@ private:
     float maxX_ = 0.0f;
     float maxY_ = 0.0f;
     std::atomic<bool> dirty_{false};
+    std::atomic<bool> stopRequested_{false};
 };
 
 } // namespace core

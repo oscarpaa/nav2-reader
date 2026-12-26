@@ -178,6 +178,7 @@ int main(int argc, char** argv) {
         glfwSwapBuffers(window);
     }
 
+    decoder.RequestStop();
     if (loader.joinable())
         loader.join();
     state.renderer.Shutdown();

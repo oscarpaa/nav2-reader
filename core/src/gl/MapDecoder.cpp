@@ -597,6 +597,8 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
         std::size_t count = 0;
         std::size_t minorCount = 0;
         geom.ForEachSegment([&](const nav2::TRoadSegment& seg) {
+            if (stopRequested_.load())
+                return false;
             if (seg.roadClass >= 3) {
                 if (minorCount >= maxMinorSegments)
                     return count < maxSegments;
@@ -641,10 +643,14 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
             return count < maxSegments;
         });
 
-        SaveSegmentCache(cachePath, segments, minX_, minY_, maxX_, maxY_);
-        std::cerr << "Saved segment cache: " << cachePath << " (" << segments.size() << " segments)" << std::endl;
+        if (!stopRequested_.load()) {
+            SaveSegmentCache(cachePath, segments, minX_, minY_, maxX_, maxY_);
+            std::cerr << "Saved segment cache: " << cachePath << " (" << segments.size() << " segments)" << std::endl;
+        }
     }
 
+    if (stopRequested_.load())
+        return false;
     BuildTiles(segments);
     return true;
 }
