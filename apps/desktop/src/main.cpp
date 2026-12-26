@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdlib>
 #include <cstdio>
 #include <filesystem>
 #include <iostream>
@@ -130,14 +131,8 @@ int main(int argc, char** argv) {
 
     bool applied = false;
     double lastTileUpdate = 0.0;
-    bool closeRequested = false;
-    while (!closeRequested || !loaded.load()) {
+    while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
-        if (glfwWindowShouldClose(window)) {
-            glfwSetWindowShouldClose(window, GLFW_FALSE);
-            closeRequested = true;
-            decoder.RequestStop();
-        }
 
         const double now = glfwGetTime();
         if (decoder.HasUpdate() && (now - lastTileUpdate > 0.5 || loaded.load())) {
@@ -173,9 +168,7 @@ int main(int argc, char** argv) {
         state.renderer.DrawFrame();
 
         char title[256];
-        if (closeRequested) {
-            std::snprintf(title, sizeof(title), "Nav2 | %s | Closing...", mapName.c_str());
-        } else if (!loaded.load()) {
+        if (!loaded.load()) {
             std::snprintf(title, sizeof(title), "Nav2 | %s | Loading...", mapName.c_str());
         } else {
             std::snprintf(title, sizeof(title), "Map Engine - %s | lon %.5f lat %.5f | zoom %.2f",
@@ -186,10 +179,8 @@ int main(int argc, char** argv) {
         glfwSwapBuffers(window);
     }
 
-    if (loader.joinable())
-        loader.join();
     state.renderer.Shutdown();
     glfwDestroyWindow(window);
     glfwTerminate();
-    return 0;
+    std::_Exit(0);
 }
