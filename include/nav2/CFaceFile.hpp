@@ -44,12 +44,13 @@ struct TFaceMetInfo {
     bool valid = false;
 };
 
-/// Decoded face record (partial).
+/// Decoded face record.
 struct TFaceRec {
     std::uint32_t type = 0;
     std::uint32_t pointCount = 0;
     std::int32_t x = 0;
     std::int32_t y = 0;
+    std::vector<std::pair<std::int32_t, std::int32_t>> points;
 };
 
 /// Parsed contents of a faces.dat file.

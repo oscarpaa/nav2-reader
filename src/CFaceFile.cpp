@@ -214,20 +214,50 @@ std::vector<TFaceRec> CFaceFile::DecodeRecords(TBytes const& dat, TFaceMetInfo c
             rec.type = treeType.Decode(reader);
             rec.pointCount = treeCount.Decode(reader);
 
-            std::uint32_t const dx = (bitsX == 0) ? 0 : reader.NextBits(bitsX);
-            std::uint32_t const dy = (bitsY == 0) ? 0 : reader.NextBits(bitsY);
-            rec.x = baseX + static_cast<std::int32_t>(dx);
-            rec.y = baseY + static_cast<std::int32_t>(dy);
+            std::int32_t px = baseX + static_cast<std::int32_t>(bitsX == 0 ? 0 : reader.NextBits(bitsX));
+            std::int32_t py = baseY + static_cast<std::int32_t>(bitsY == 0 ? 0 : reader.NextBits(bitsY));
+            rec.x = px;
+            rec.y = py;
+            rec.points.push_back({px, py});
 
-            // Skip remaining points (best effort).
-            for (std::uint32_t p = 1; p < rec.pointCount && p < 256; ++p) {
-                (void)treePoint.Decode(reader);
-                // The full format has conditional bits/extra points; bail out safely.
-                break;
+            for (std::uint32_t p = 1; p < rec.pointCount && p < 512; ++p) {
+                std::uint32_t dxCode = treePoint.Decode(reader);
+                if (dxCode == 0x400) {
+                    // Marker/index entry in the original format.
+                    dxCode = treePoint.Decode(reader);
+                }
+                std::int32_t dx = static_cast<std::int32_t>(dxCode);
+                if (dxCode == 0x3ff) {
+                    std::uint32_t const extraBits = met.tail3910 & 0xffu;
+                    if (extraBits > 0 && extraBits <= 31)
+                        dx = static_cast<std::int32_t>(reader.NextBits(extraBits));
+                }
+                // Sign bit for delta X.
+                if (dx != 0) {
+                    std::uint32_t const sign = reader.NextBits(1);
+                    if (sign != 0)
+                        dx = -dx;
+                }
+
+                std::uint32_t dyCode = treePoint.Decode(reader);
+                if (dyCode == 0x3ff) {
+                    std::uint32_t const extraBits = met.tail3910 & 0xffu;
+                    if (extraBits > 0 && extraBits <= 31)
+                        dyCode = reader.NextBits(extraBits);
+                }
+                std::int32_t dy = static_cast<std::int32_t>(dyCode);
+                if (dyCode != 0) {
+                    std::uint32_t const sign = reader.NextBits(1);
+                    if (sign != 0)
+                        dy = -dy;
+                }
+
+                px = px + dx;
+                py = py + dy;
+                rec.points.push_back({px, py});
             }
-            out.push_back(rec);
 
-            // Heuristic stop: type 0 with 0 points is unlikely to be a valid face stream.
+            out.push_back(rec);
             if (rec.type == 0 && rec.pointCount == 0)
                 break;
         }
