@@ -45,6 +45,24 @@ CMetFile CMetFile::FromBuffer(TBytes const& data)
     if (data.size() < 4)
         return file;
     file.headerValue_ = U32Le(data.data());
+    if (data.size() > 4)
+        file.formatFlag_ = data[4];
+
+    // Extract the primary source name (null-terminated ASCII) when present.
+    if (data.size() > 5) {
+        std::size_t i = 5;
+        std::string name;
+        while (i < data.size() && data[i] != 0) {
+            unsigned char const c = data[i];
+            if (c >= 32 && c < 127)
+                name.push_back(static_cast<char>(c));
+            else
+                break;
+            ++i;
+        }
+        if (name.size() >= 3)
+            file.sourceName_ = name;
+    }
 
     std::string current;
     for (std::size_t i = 4; i < data.size(); ++i) {
@@ -76,6 +94,7 @@ CMetFile CMetFile::FromBuffer(TBytes const& data)
         }
         ++offset;
     }
+    std::size_t endOffset = 0;
     if (treeStartFound) {
         std::size_t pos = offset;
         while (pos + 9 <= data.size()) {
@@ -86,7 +105,12 @@ CMetFile CMetFile::FromBuffer(TBytes const& data)
             if (!ReadTreeAt(data, pos, tree))
                 break;
             file.trees_.push_back(tree);
+            endOffset = pos;
         }
+    }
+    if (endOffset + 4 <= data.size()) {
+        for (std::size_t i = endOffset; i + 4 <= data.size(); i += 4)
+            file.tailWords_.push_back(U32Le(data.data() + i));
     }
 
     file.valid_ = true;

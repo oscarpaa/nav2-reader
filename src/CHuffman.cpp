@@ -326,6 +326,22 @@ THuffmanHeader ReadHuffmanHeader(std::uint8_t const* data, std::size_t size)
     return header;
 }
 
+THuffmanHeader ReadHuffmanHeaderPadded(std::uint8_t const* data, std::size_t size)
+{
+    if (size < 10)
+        throw std::runtime_error("truncated Huffman tree header");
+
+    THuffmanHeader header;
+    header.symbolBase = U32Le(data);
+    header.leafBits = data[4];
+    header.blobSize = U16Le(data + 6);
+    header.nodeCount = U16Le(data + 8);
+    if (size < 10u + static_cast<std::size_t>(header.blobSize))
+        throw std::runtime_error("truncated Huffman tree blob");
+    header.blob.assign(data + 10, data + 10 + header.blobSize);
+    return header;
+}
+
 THuffmanHeader ReadHuffmanHeader(std::istream& in)
 {
     std::uint8_t header[9];

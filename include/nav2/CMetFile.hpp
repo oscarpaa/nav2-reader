@@ -18,14 +18,20 @@ public:
 
     bool Valid() const { return valid_; }
     std::uint32_t HeaderValue() const { return headerValue_; }
+    std::uint8_t FormatFlag() const { return formatFlag_; }
+    std::string const& SourceName() const { return sourceName_; }
     std::vector<std::string> const& Strings() const { return strings_; }
     std::vector<CHuffmanTree> const& Trees() const { return trees_; }
+    std::vector<std::uint32_t> const& TailWords() const { return tailWords_; }
 
 private:
     bool valid_ = false;
     std::uint32_t headerValue_ = 0;
+    std::uint8_t formatFlag_ = 0;
+    std::string sourceName_;
     std::vector<std::string> strings_;
     std::vector<CHuffmanTree> trees_;
+    std::vector<std::uint32_t> tailWords_;
 };
 
 } // namespace nav2

@@ -106,6 +106,9 @@ private:
 /// Read the 9-byte packed header used by ReadTree(uchar const*, ...).
 THuffmanHeader ReadHuffmanHeader(std::uint8_t const* data, std::size_t size);
 
+/// Read the 10-byte file header used by the file-based ReadTree overloads.
+THuffmanHeader ReadHuffmanHeaderPadded(std::uint8_t const* data, std::size_t size);
+
 /// Read the 9-byte packed header plus blob from a stream.
 THuffmanHeader ReadHuffmanHeader(std::istream& in);
 
