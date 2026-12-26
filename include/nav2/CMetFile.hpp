@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "nav2/CHuffman.hpp"
 #include "nav2/TBytes.hpp"
 
 namespace nav2 {
@@ -18,11 +19,13 @@ public:
     bool Valid() const { return valid_; }
     std::uint32_t HeaderValue() const { return headerValue_; }
     std::vector<std::string> const& Strings() const { return strings_; }
+    std::vector<CHuffmanTree> const& Trees() const { return trees_; }
 
 private:
     bool valid_ = false;
     std::uint32_t headerValue_ = 0;
     std::vector<std::string> strings_;
+    std::vector<CHuffmanTree> trees_;
 };
 
 } // namespace nav2

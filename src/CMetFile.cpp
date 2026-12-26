@@ -1,9 +1,43 @@
 // CMetFile.cpp - reader for .met map metadata files.
 #include "nav2/CMetFile.hpp"
 
+#include <stdexcept>
+
 #include "nav2/TBytes.hpp"
 
 namespace nav2 {
+
+namespace {
+
+bool TryReadTreeHeader(TBytes const& data, std::size_t offset,
+                       THuffmanHeader& header)
+{
+    if (offset + 9 > data.size())
+        return false;
+    try {
+        header = ReadHuffmanHeader(data.data() + offset, data.size() - offset);
+    } catch (std::runtime_error const&) {
+        return false;
+    }
+    if (header.blobSize == 0 || header.symbolBase > 0x100000
+        || header.leafBits == 0 || header.leafBits > 16)
+        return false;
+    if (offset + 9 + header.blobSize > data.size())
+        return false;
+    return true;
+}
+
+bool ReadTreeAt(TBytes const& data, std::size_t& offset, CHuffmanTree& out)
+{
+    THuffmanHeader header;
+    if (!TryReadTreeHeader(data, offset, header))
+        return false;
+    out = CHuffmanTree::FromBlob(header.blob, header.symbolBase, header.leafBits);
+    offset += 9 + header.blobSize;
+    return true;
+}
+
+} // namespace
 
 CMetFile CMetFile::FromBuffer(TBytes const& data)
 {
@@ -29,6 +63,31 @@ CMetFile CMetFile::FromBuffer(TBytes const& data)
     }
     if (current.size() >= 3)
         file.strings_.push_back(current);
+
+    // Locate the Huffman tree chain: scan for the first tree header, then
+    // read the consecutive trees that follow it.
+    std::size_t offset = 0;
+    bool treeStartFound = false;
+    while (offset + 9 <= data.size()) {
+        THuffmanHeader header;
+        if (TryReadTreeHeader(data, offset, header)) {
+            treeStartFound = true;
+            break;
+        }
+        ++offset;
+    }
+    if (treeStartFound) {
+        std::size_t pos = offset;
+        while (pos + 9 <= data.size()) {
+            THuffmanHeader header;
+            if (!TryReadTreeHeader(data, pos, header))
+                break;
+            CHuffmanTree tree;
+            if (!ReadTreeAt(data, pos, tree))
+                break;
+            file.trees_.push_back(tree);
+        }
+    }
 
     file.valid_ = true;
     return file;
