@@ -222,7 +222,7 @@ bool CLineFile::GetUptoIDs(TNodeRec const& node,
 bool CLineFile::GetLineProperties(TNodeRec const& node,
                                   std::vector<TLineProperties>& out,
                                   std::int64_t* endBit,
-                                  std::int64_t /*nextNodeBitPosition*/) const
+                                  std::int64_t nextNodeBitPosition) const
 {
     out.clear();
     if (!valid_)
@@ -271,8 +271,15 @@ bool CLineFile::GetLineProperties(TNodeRec const& node,
         out.push_back(properties);
     }
     (void)reader.NextBits(1);
+    const std::int64_t decodedEnd = static_cast<std::int64_t>(reader.BitPosition());
+    if (nextNodeBitPosition >= 0
+        && ((node.id + 1) >> info_.shift) == (node.id >> info_.shift)) {
+        const std::int64_t gap = nextNodeBitPosition - decodedEnd;
+        if (gap < -8 || gap > 4096)
+            return false;
+    }
     if (endBit)
-        *endBit = static_cast<std::int64_t>(reader.BitPosition());
+        *endBit = decodedEnd;
     return true;
 }
 
