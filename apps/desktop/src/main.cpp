@@ -4,9 +4,9 @@
 #include <iostream>
 #include <string>
 
-#include "core/Camera.hpp"
-#include "core/MapDecoder.hpp"
-#include "core/MapRenderer.hpp"
+#include "gl/Camera.hpp"
+#include "gl/MapDecoder.hpp"
+#include "gl/MapRenderer.hpp"
 
 namespace {
 

@@ -3,8 +3,8 @@
 #include <cstdint>
 #include <vector>
 
-#include "core/Camera.hpp"
-#include "core/MapDecoder.hpp"
+#include "gl/Camera.hpp"
+#include "gl/MapDecoder.hpp"
 
 namespace core {
 

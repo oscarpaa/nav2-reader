@@ -1,4 +1,4 @@
-#include "core/MapRenderer.hpp"
+#include "gl/MapRenderer.hpp"
 
 #include <GLES3/gl3.h>
 

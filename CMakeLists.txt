@@ -12,7 +12,7 @@ option(BUILD_DESKTOP_APP "Build desktop map application" ON)
 option(BUILD_TESTS "Build tests" ON)
 
 if (BUILD_DESKTOP_APP)
-    add_subdirectory(desktop_app)
+    add_subdirectory(apps/desktop)
 endif()
 
 if (BUILD_TESTS)

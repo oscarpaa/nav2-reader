@@ -1,4 +1,4 @@
-#include "core/Camera.hpp"
+#include "gl/Camera.hpp"
 
 #include <cmath>
 
