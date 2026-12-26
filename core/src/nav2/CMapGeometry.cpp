@@ -34,11 +34,7 @@ bool CMapGeometry::GetNodeSegments(std::uint32_t nodeId,
         return false;
 
     std::vector<TLineProperties> properties;
-    std::int64_t nextBp = -1;
-    TNodeRec next;
-    if (data_.GetNode(nodeId + 1, next))
-        nextBp = lines_.LineFileBitPosition(next);
-    if (!lines_.GetLineProperties(node, properties, nullptr, nextBp))
+    if (!lines_.GetLineProperties(node, properties))
         return false;
 
     TGeoPoint const from = CGeoProjection::ToGeo(node.field04, node.field08);
