@@ -566,6 +566,12 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
             return count < maxSegments;
         }
 
+        const float dx = x1 - x0;
+        const float dy = y1 - y0;
+        if ((dx * dx + dy * dy) > 0.25f) {
+            return count < maxSegments;
+        }
+
         minX_ = std::min(minX_, std::min(x0, x1));
         minY_ = std::min(minY_, std::min(y0, y1));
         maxX_ = std::max(maxX_, std::max(x0, x1));

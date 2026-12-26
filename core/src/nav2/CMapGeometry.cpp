@@ -75,36 +75,15 @@ void CMapGeometry::ForEachSegment(
 {
     if (!Valid() || !visitor)
         return;
-    std::unordered_set<std::uint64_t> seen;
-    seen.reserve(data_.NodeCount());
     std::vector<TRoadSegment> segments;
+    segments.reserve(8);
     for (std::uint32_t nodeId = 0; nodeId < data_.NodeCount(); ++nodeId) {
         if (!GetNodeSegments(nodeId, segments))
             continue;
         for (TRoadSegment const& segment : segments) {
-            std::uint32_t from = segment.fromNode;
-            std::uint32_t to = segment.toNode;
-            TGeoPoint fromGeo = segment.from;
-            TGeoPoint toGeo = segment.to;
-            if (from > to) {
-                std::swap(from, to);
-                std::swap(fromGeo, toGeo);
-            }
-            if (from == to)
+            if (segment.toNode <= nodeId)
                 continue;
-            const std::uint64_t key = (static_cast<std::uint64_t>(from) << 32) | static_cast<std::uint64_t>(to);
-            if (!seen.insert(key).second)
-                continue;
-            TRoadSegment oriented;
-            oriented.from = fromGeo;
-            oriented.to = toGeo;
-            oriented.fromNode = from;
-            oriented.toNode = to;
-            oriented.roadClass = segment.roadClass;
-            oriented.subClass = segment.subClass;
-            oriented.flags = segment.flags;
-            oriented.nameRef = segment.nameRef;
-            if (!visitor(oriented))
+            if (!visitor(segment))
                 return;
         }
     }
