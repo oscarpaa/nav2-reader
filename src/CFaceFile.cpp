@@ -3,6 +3,7 @@
 
 #include <stdexcept>
 
+#include "nav2/CBitReader32.hpp"
 #include "nav2/CHuffman.hpp"
 #include "nav2/TBytes.hpp"
 
@@ -56,9 +57,9 @@ TFaceMetInfo CFaceFile::ParseMet(TBytes const& data)
     pos += 8;
     if (pos + 12 > data.size())
         return info;
-    info.field10 = U32Le(data.data() + pos);
-    info.field14 = U32Le(data.data() + pos + 4);
-    info.field18 = U32Le(data.data() + pos + 8);
+    info.field64c = U32Le(data.data() + pos);
+    info.field650 = U32Le(data.data() + pos + 4);
+    info.field594 = U32Le(data.data() + pos + 8);
     pos += 12;
 
     // Read the Huffman tree chain.
@@ -99,6 +100,18 @@ TFaceMetInfo CFaceFile::ParseMet(TBytes const& data)
     for (std::size_t i = treePos; i + 4 <= data.size(); i += 4)
         info.tailWords.push_back(U32Le(data.data() + i));
 
+    if (info.tailWords.size() >= 9) {
+        info.tail3910 = info.tailWords[0];
+        info.tail3914 = info.tailWords[1];
+        info.tail3918 = info.tailWords[2];
+        info.tail391c = info.tailWords[3];
+        info.tail788 = info.tailWords[4];
+        info.tail78c = info.tailWords[5];
+        info.tail790 = info.tailWords[6];
+        info.tail794 = info.tailWords[7];
+        info.tail3924 = info.tailWords[8];
+    }
+
     info.valid = (info.trees.size() == 3);
     return info;
 }
@@ -114,15 +127,57 @@ CFaceFile CFaceFile::FromBuffer(TBytes const& data)
     if (data.size() < TFaceHeader::kSize)
         return file;
 
+    std::size_t headerOffset = 0;
+    // Layout A (0x3838 != 0): u32 count + count*u32 prefix table, then 0x74 header.
+    // Layout B (0x3838 == 0): 0x74 header at offset 0.
+    std::uint32_t const first = U32Le(data.data());
+    bool const looksLikeHeaderAtZero = (first < 4096 && data.size() >= TFaceHeader::kSize);
+    bool layoutA = false;
+    if (looksLikeHeaderAtZero) {
+        std::size_t const cand = 4 + static_cast<std::size_t>(first) * 4;
+        if (cand + TFaceHeader::kSize <= data.size()) {
+            std::uint32_t const h0 = U32Le(data.data() + cand);
+            std::size_t const seekPos = cand + TFaceHeader::kSize + static_cast<std::size_t>(h0);
+            if (seekPos + 4 <= data.size()) {
+                layoutA = true;
+                headerOffset = cand;
+                file.prefixTable_.reserve(first);
+                for (std::uint32_t i = 0; i < first; ++i)
+                    file.prefixTable_.push_back(U32Le(data.data() + 4 + i * 4));
+            }
+        }
+    }
+    if (!layoutA) {
+        headerOffset = 0;
+    }
+
+    if (headerOffset + TFaceHeader::kSize > data.size())
+        return file;
+
     for (std::size_t i = 0; i < TFaceHeader::kWordCount; ++i)
-        file.header_.words[i] = U32Le(data.data() + i * 4);
-
+        file.header_.words[i] = U32Le(data.data() + headerOffset + i * 4);
     file.version_ = file.header_.words[0];
-    file.dataOffset_ = static_cast<std::uint32_t>(TFaceHeader::kSize) + file.header_.words[0];
+    file.dataOffset_ = static_cast<std::uint32_t>(headerOffset + TFaceHeader::kSize) + file.header_.words[0];
 
-    std::size_t const count = (data.size() - TFaceHeader::kSize) / 4;
-    file.indexWords_.reserve(count);
-    for (std::size_t offset = TFaceHeader::kSize; offset + 4 <= data.size(); offset += 4)
+    std::size_t const indexPos = static_cast<std::size_t>(file.dataOffset_);
+    if (indexPos + 4 <= data.size()) {
+        file.indexCount_ = U32Le(data.data() + indexPos);
+        std::size_t const count = file.indexCount_;
+        std::size_t const need = indexPos + 4 + count * 8;
+        if (need <= data.size() && count < 10000000) {
+            file.indexA_.reserve(count);
+            file.indexB_.reserve(count);
+            for (std::size_t i = 0; i < count; ++i) {
+                file.indexA_.push_back(U32Le(data.data() + indexPos + 4 + i * 4));
+                file.indexB_.push_back(U32Le(data.data() + indexPos + 4 + count * 4 + i * 4));
+            }
+        }
+    }
+
+    std::size_t const wordsStart = headerOffset + TFaceHeader::kSize;
+    std::size_t const wordCount = (data.size() - wordsStart) / 4;
+    file.indexWords_.reserve(wordCount);
+    for (std::size_t offset = wordsStart; offset + 4 <= data.size(); offset += 4)
         file.indexWords_.push_back(U32Le(data.data() + offset));
 
     file.valid_ = true;
@@ -132,6 +187,54 @@ CFaceFile CFaceFile::FromBuffer(TBytes const& data)
 CFaceFile CFaceFile::FromFile(std::string const& path)
 {
     return FromBuffer(ReadFile(path));
+}
+
+std::vector<TFaceRec> CFaceFile::DecodeRecords(TBytes const& dat, TFaceMetInfo const& met,
+                                               std::size_t byteOffset, std::size_t maxRecords)
+{
+    std::vector<TFaceRec> out;
+    if (!met.valid || met.trees.size() < 3 || byteOffset >= dat.size())
+        return out;
+
+    std::uint32_t const bitsX = met.tail790;
+    std::uint32_t const bitsY = met.tail794;
+    std::int32_t const baseX = static_cast<std::int32_t>(met.tail788);
+    std::int32_t const baseY = static_cast<std::int32_t>(met.tail78c);
+    if (bitsX > 31 || bitsY > 31)
+        return out;
+
+    CHuffmanTree const& treeType = met.trees[1];  // 0x3a5c
+    CHuffmanTree const& treeCount = met.trees[0]; // 0x3a58
+    CHuffmanTree const& treePoint = met.trees[2]; // 0x3a60
+
+    try {
+        CBitReader32 reader(dat.data(), dat.size(), byteOffset, 0);
+        for (std::size_t i = 0; i < maxRecords; ++i) {
+            TFaceRec rec;
+            rec.type = treeType.Decode(reader);
+            rec.pointCount = treeCount.Decode(reader);
+
+            std::uint32_t const dx = (bitsX == 0) ? 0 : reader.NextBits(bitsX);
+            std::uint32_t const dy = (bitsY == 0) ? 0 : reader.NextBits(bitsY);
+            rec.x = baseX + static_cast<std::int32_t>(dx);
+            rec.y = baseY + static_cast<std::int32_t>(dy);
+
+            // Skip remaining points (best effort).
+            for (std::uint32_t p = 1; p < rec.pointCount && p < 256; ++p) {
+                (void)treePoint.Decode(reader);
+                // The full format has conditional bits/extra points; bail out safely.
+                break;
+            }
+            out.push_back(rec);
+
+            // Heuristic stop: type 0 with 0 points is unlikely to be a valid face stream.
+            if (rec.type == 0 && rec.pointCount == 0)
+                break;
+        }
+    } catch (std::exception const&) {
+        // Best-effort decoding: return records decoded so far.
+    }
+    return out;
 }
 
 } // namespace nav2
