@@ -23,6 +23,7 @@ struct TRoadSegment {
     std::uint32_t subClass = 0;
     std::uint32_t flags = 0;
     std::uint32_t nameRef = 0;
+    bool ferry = false;
     std::vector<TGeoPoint> shapePoints;
 };
 
@@ -32,7 +33,8 @@ struct TRoadSegment {
 /// cline.dat. Call Valid() before querying geometry.
 class CMapGeometry {
 public:
-    CMapGeometry(TBytes meta, TBytes cnode, TBytes cline);
+    CMapGeometry(TBytes meta, TBytes cnode, TBytes cline,
+                 std::uint32_t version);
 
     bool Valid() const { return data_.Valid() && lines_.Valid(); }
     std::size_t NodeCount() const { return data_.NodeCount(); }

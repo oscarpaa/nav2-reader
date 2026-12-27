@@ -66,6 +66,7 @@ struct TLineFileInfo {
     std::size_t speedTreeOffset = 0;
     bool extraFieldEnabled = false;     ///< CData+0x3804
     bool splitClassAndFlags = false;    ///< CData+0x3874: separate flags tree when non-zero
+    std::uint32_t version = 0;          ///< map format version
     bool valid = false;
 };
 
@@ -87,6 +88,7 @@ struct TLineProperties {
     bool backward = false;
     std::uint32_t rawFlags = 0;
     std::uint32_t rawClassCode = 0;
+    bool ferry = false;
     std::vector<TLineShapePoint> shapePoints;
 };
 
@@ -134,7 +136,8 @@ public:
     /// page in the decrypted .meta, using cnode.dat and cline.dat to score
     /// candidate combinations against real node coordinates and block layout.
     static TLineFileInfo Locate(TBytes const& meta, CData const& data,
-                                TBytes const& cline);
+                                TBytes const& cline,
+                                std::uint32_t version);
 
 private:
     TBytes cline_;

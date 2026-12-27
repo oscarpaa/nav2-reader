@@ -145,9 +145,11 @@ void BuildPageTables(TBytes const& meta, CData const& data,
 
 TLineFileInfo FinishLocate(TBytes const& meta, CData const& data,
                            TBytes const& cline, TLineFileInfo info,
-                           std::uint32_t avgBitsPerPage)
+                           std::uint32_t avgBitsPerPage,
+                           std::uint32_t version)
 {
     info.avgLineBitsPerPage = avgBitsPerPage;
+    info.version = version;
     info.valid = true;
     BuildPageTables(meta, data, avgBitsPerPage, info);
     CLineFile const trial(cline, info);
@@ -240,6 +242,8 @@ bool CLineFile::GetLineProperties(TNodeRec const& node,
                         static_cast<std::size_t>(listEndBit & 7));
 
     out.reserve(ends.size());
+    std::uint32_t lastNameId = 0xffffffffu;
+    std::uint32_t lastRouteNumberId = 0xffffffffu;
     for (std::size_t i = 0; i < ends.size(); ++i) {
         std::uint32_t const code = info_.classTree.Decode(reader);
         TLineProperties properties;
@@ -266,13 +270,53 @@ bool CLineFile::GetLineProperties(TNodeRec const& node,
         if ((properties.flags & 0x1000u) != 0)
             return false;
         if (ends[i].targetId <= node.id) {
-            (void)reader.NextBits(info_.nameIdWidth);
-            std::uint32_t const routePresent = reader.NextBits(1);
-            if (routePresent != 0 && info_.routeNumberWidth > 0)
-                (void)reader.NextBits(info_.routeNumberWidth);
+            std::uint32_t nameId = 0xffffffffu;
+            if (info_.version >= 720) {
+                const bool hasName = reader.NextBits(1) != 0;
+                if (hasName) {
+                    nameId = reader.NextBits(info_.nameIdWidth);
+                    const std::uint32_t allOnes =
+                        (info_.nameIdWidth >= 32) ? 0xffffffffu : ((1u << info_.nameIdWidth) - 1u);
+                    if (nameId == allOnes)
+                        nameId = 0xffffffffu;
+                    lastNameId = nameId;
+                } else {
+                    nameId = lastNameId;
+                }
+            } else {
+                nameId = reader.NextBits(info_.nameIdWidth);
+                const std::uint32_t allOnes =
+                    (info_.nameIdWidth >= 32) ? 0xffffffffu : ((1u << info_.nameIdWidth) - 1u);
+                if (nameId == allOnes)
+                    nameId = 0xffffffffu;
+            }
+
+            if (info_.version >= 720) {
+                const bool hasRoute = reader.NextBits(1) != 0;
+                if (hasRoute) {
+                    if (lastRouteNumberId == 0xffffffffu || reader.NextBits(1) != 0) {
+                        lastRouteNumberId = (info_.routeNumberWidth > 0)
+                            ? reader.NextBits(info_.routeNumberWidth)
+                            : 0;
+                    }
+                } else {
+                    lastRouteNumberId = 0xffffffffu;
+                }
+            } else {
+                const std::uint32_t routePresent = reader.NextBits(1);
+                if (routePresent != 0 && info_.routeNumberWidth > 0)
+                    (void)reader.NextBits(info_.routeNumberWidth);
+            }
+
+            if (nameId != 0xffffffffu) {
+                const std::uint32_t extra = reader.NextBits(1);
+                if (extra != 0 && info_.nameIdWidth > 0)
+                    (void)reader.NextBits(info_.nameIdWidth);
+            }
         }
         properties.targetId = ends[i].targetId;
         properties.backward = ends[i].backward;
+        properties.ferry = (properties.roadClass >= 8);
         out.push_back(properties);
     }
     (void)reader.NextBits(1);
@@ -472,7 +516,8 @@ bool CLineFile::GetLaneInformation(TNodeRec const& node,
 }
 
 TLineFileInfo CLineFile::Locate(TBytes const& meta, CData const& data,
-                                TBytes const& cline)
+                                TBytes const& cline,
+                                std::uint32_t version)
 {
     TLineFileInfo info;
     if (!data.Valid() || meta.size() < 0x28 || cline.empty())
@@ -564,7 +609,7 @@ TLineFileInfo CLineFile::Locate(TBytes const& meta, CData const& data,
             result.speedTree = trees[26].tree;
             result.speedTreeOffset = trees[26].offset;
             result.speedCodeCount = 2;
-            return FinishLocate(meta, data, cline, result, avg);
+            return FinishLocate(meta, data, cline, result, avg, version);
         }
         long long bestScore = std::numeric_limits<long long>::min();
         for (std::size_t index = 20;
@@ -607,7 +652,7 @@ TLineFileInfo CLineFile::Locate(TBytes const& meta, CData const& data,
                 }
             }
         }
-        return FinishLocate(meta, data, cline, result, avg);
+        return FinishLocate(meta, data, cline, result, avg, version);
     };
 
     std::uint64_t const impliedAvg =

@@ -19,6 +19,7 @@
 #include "nav2/CMetaFile.hpp"
 #include "nav2/CRSA.hpp"
 #include "nav2/TBytes.hpp"
+#include "nav2/CMapInfo.hpp"
 
 namespace core {
 namespace {
@@ -530,7 +531,7 @@ bool LoadSegmentCache(const std::filesystem::path& cachePath, std::vector<MapDec
         return false;
     SegmentCacheHeader h{};
     in.read(reinterpret_cast<char*>(&h), sizeof(h));
-    if (!in || std::memcmp(h.magic, "N2SEGS3", 7) != 0 || h.version != 3)
+    if (!in || std::memcmp(h.magic, "N2SEGS5", 7) != 0 || h.version != 5)
         return false;
     segments.resize(h.count);
     in.read(reinterpret_cast<char*>(segments.data()), static_cast<std::streamsize>(static_cast<std::size_t>(h.count) * sizeof(MapDecoder::SegmentData)));
@@ -547,8 +548,8 @@ void SaveSegmentCache(const std::filesystem::path& cachePath, const std::vector<
     if (!out)
         return;
     SegmentCacheHeader h{};
-    std::memcpy(h.magic, "N2SEGS3", 7);
-    h.version = 3;
+    std::memcpy(h.magic, "N2SEGS5", 7);
+    h.version = 5;
     h.count = static_cast<std::uint32_t>(segments.size());
     h.minX = minX; h.minY = minY; h.maxX = maxX; h.maxY = maxY;
     out.write(reinterpret_cast<const char*>(&h), sizeof(h));
@@ -584,7 +585,13 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
             return false;
         }
 
-        nav2::CMapGeometry geom(std::move(meta), std::move(cnode), std::move(cline));
+        std::uint32_t mapVersion = 0;
+        try {
+            const nav2::TMapInfoHeader mapInfo = nav2::CMapInfo::FromFile((dir / "mapinfo.dat").string());
+            mapVersion = mapInfo.version;
+        } catch (...) {
+        }
+        nav2::CMapGeometry geom(std::move(meta), std::move(cnode), std::move(cline), mapVersion);
         if (!geom.Valid()) {
             std::cerr << "Invalid map geometry" << std::endl;
             return false;
@@ -597,6 +604,8 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
         std::size_t count = 0;
         std::size_t minorCount = 0;
         geom.ForEachSegment([&](const nav2::TRoadSegment& seg) {
+            if (seg.ferry)
+                return count < maxSegments;
             if (seg.roadClass >= 3) {
                 if (minorCount >= maxMinorSegments)
                     return count < maxSegments;

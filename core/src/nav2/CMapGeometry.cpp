@@ -7,12 +7,13 @@
 
 namespace nav2 {
 
-CMapGeometry::CMapGeometry(TBytes meta, TBytes cnode, TBytes cline)
+CMapGeometry::CMapGeometry(TBytes meta, TBytes cnode, TBytes cline,
+                             std::uint32_t version)
     : meta_(std::move(meta))
     , cnode_(std::move(cnode))
     , cline_(std::move(cline))
     , data_(meta_, cnode_)
-    , lines_(cline_, CLineFile::Locate(meta_, data_, cline_))
+    , lines_(cline_, CLineFile::Locate(meta_, data_, cline_, version))
 {
 }
 
@@ -65,6 +66,7 @@ bool CMapGeometry::GetNodeSegments(std::uint32_t nodeId,
         segment.subClass = line.subClass;
         segment.flags = line.flags;
         segment.nameRef = line.nameRef;
+        segment.ferry = line.ferry;
         if (!line.shapePoints.empty()) {
             std::int32_t sx = node.field04;
             std::int32_t sy = node.field08;
