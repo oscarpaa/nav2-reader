@@ -1,8 +1,9 @@
 // CMapGeometry.cpp - high-level road geometry reader.
 #include "nav2/CMapGeometry.hpp"
 
+#include <algorithm>
 #include <cstdint>
-#include <unordered_set>
+#include <set>
 #include <utility>
 
 namespace nav2 {
@@ -45,9 +46,12 @@ bool CMapGeometry::GetNodeSegments(std::uint32_t nodeId,
     TGeoPoint const from = CGeoProjection::ToGeo(node.field04, node.field08);
     out.reserve(properties.size());
     for (TLineProperties const& line : properties) {
+        std::uint32_t const lo = std::min(nodeId, line.targetId);
+        std::uint32_t const hi = std::max(nodeId, line.targetId);
         bool duplicate = false;
         for (TRoadSegment const& existing : out) {
-            if (existing.toNode == line.targetId) {
+            if (std::min(existing.fromNode, existing.toNode) == lo
+                && std::max(existing.fromNode, existing.toNode) == hi) {
                 duplicate = true;
                 break;
             }
@@ -58,18 +62,32 @@ bool CMapGeometry::GetNodeSegments(std::uint32_t nodeId,
         if (!data_.GetNode(line.targetId, target))
             continue;
         TRoadSegment segment;
-        segment.from = from;
-        segment.to = CGeoProjection::ToGeo(target.field04, target.field08);
-        segment.fromNode = nodeId;
-        segment.toNode = line.targetId;
+        if (line.targetId < nodeId) {
+            // The line is stored in the list of its later node but runs from
+            // the target node to this node.
+            segment.fromNode = line.targetId;
+            segment.toNode = nodeId;
+            segment.from = CGeoProjection::ToGeo(target.field04, target.field08);
+            segment.to = CGeoProjection::ToGeo(node.field04, node.field08);
+        } else {
+            segment.fromNode = nodeId;
+            segment.toNode = line.targetId;
+            segment.from = from;
+            segment.to = CGeoProjection::ToGeo(target.field04, target.field08);
+        }
         segment.roadClass = line.roadClass;
         segment.subClass = line.subClass;
         segment.flags = line.flags;
         segment.nameRef = line.nameRef;
         segment.ferry = line.ferry;
         if (!line.shapePoints.empty()) {
+            // Shape deltas are relative to the first node of the segment.
             std::int32_t sx = node.field04;
             std::int32_t sy = node.field08;
+            if (line.targetId < nodeId) {
+                sx = target.field04;
+                sy = target.field08;
+            }
             segment.shapePoints.reserve(line.shapePoints.size());
             for (const auto& sp : line.shapePoints) {
                 sx += sp.dx;
@@ -89,11 +107,14 @@ void CMapGeometry::ForEachSegment(
         return;
     std::vector<TRoadSegment> segments;
     segments.reserve(8);
+    std::set<std::pair<std::uint32_t, std::uint32_t>> visited;
     for (std::uint32_t nodeId = 0; nodeId < data_.NodeCount(); ++nodeId) {
         if (!GetNodeSegments(nodeId, segments))
             continue;
         for (TRoadSegment const& segment : segments) {
-            if (segment.toNode >= nodeId)
+            std::uint32_t const lo = std::min(segment.fromNode, segment.toNode);
+            std::uint32_t const hi = std::max(segment.fromNode, segment.toNode);
+            if (!visited.insert({lo, hi}).second)
                 continue;
             if (!visitor(segment))
                 return;

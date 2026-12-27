@@ -40,6 +40,7 @@ struct TLineFileInfo {
     std::vector<std::uint32_t> lineResiduals; ///< first uint32 of each node descriptor
     std::vector<std::int32_t> lineBitOffsets; ///< -(d4 & 0x7ffff) of each descriptor
     std::vector<std::uint32_t> pageTotalBits; ///< cline.dat bits per node page
+    std::vector<std::int64_t> pageStartBits;  ///< cumulative cline.dat start bit per page
 
     CHuffmanTree countTree;
     CHuffmanTree deltaTree;

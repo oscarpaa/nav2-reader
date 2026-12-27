@@ -121,25 +121,38 @@ std::vector<TCandidateTree> FindTrees(TBytes const& meta)
 
 /// Fill the per-page line fields of TLineFileInfo.
 void BuildPageTables(TBytes const& meta, CData const& data,
-                     std::uint32_t avgBitsPerPage, TLineFileInfo& info)
+                     std::uint32_t avgBitsPerPage, TLineFileInfo& info,
+                     std::uint64_t totalClineBits = 0)
 {
     std::size_t const offset = data.DescriptorOffset();
     std::uint32_t const pages = data.PageCount();
     info.lineResiduals.resize(pages);
     info.lineBitOffsets.resize(pages);
     info.pageTotalBits.resize(pages);
+    info.pageStartBits.resize(pages);
     if (offset + kDescriptorSize * pages > meta.size())
         return;
 
+    std::int64_t cumulative = 0;
     for (std::uint32_t page = 0; page < pages; ++page) {
         std::size_t const position = offset + kDescriptorSize * page;
         std::uint32_t const raw = LoadU32(meta, position);
-        info.lineResiduals[page] = raw;
+        cumulative += static_cast<std::int64_t>(raw);
+        info.pageStartBits[page] = cumulative;
+        info.lineResiduals[page] = static_cast<std::uint32_t>(
+            static_cast<std::int32_t>(cumulative
+                                      - static_cast<std::int64_t>(page)
+                                            * static_cast<std::int64_t>(avgBitsPerPage)));
         info.lineBitOffsets[page] =
             -static_cast<std::int32_t>(LoadU32(meta, position + 16) & 0x7ffffu);
-        std::uint32_t const nextRaw =
-            page + 1 < pages ? LoadU32(meta, position + kDescriptorSize) : raw + avgBitsPerPage;
-        info.pageTotalBits[page] = nextRaw - raw;
+        if (page + 1 < pages) {
+            info.pageTotalBits[page] = LoadU32(meta, position + kDescriptorSize);
+        } else if (totalClineBits > static_cast<std::uint64_t>(cumulative)) {
+            info.pageTotalBits[page] =
+                static_cast<std::uint32_t>(totalClineBits - static_cast<std::uint64_t>(cumulative));
+        } else {
+            info.pageTotalBits[page] = avgBitsPerPage;
+        }
     }
 }
 
@@ -151,7 +164,8 @@ TLineFileInfo FinishLocate(TBytes const& meta, CData const& data,
     info.avgLineBitsPerPage = avgBitsPerPage;
     info.version = version;
     info.valid = true;
-    BuildPageTables(meta, data, avgBitsPerPage, info);
+    BuildPageTables(meta, data, avgBitsPerPage, info,
+                    static_cast<std::uint64_t>(cline.size()) * 8u);
     CLineFile const trial(cline, info);
     if (!trial.Valid())
         return {};
@@ -182,8 +196,14 @@ std::int64_t CLineFile::LineFileBitPosition(TNodeRec const& node) const
         (static_cast<std::int64_t>(index)
          * static_cast<std::int64_t>(static_cast<std::int32_t>(
              info_.pageTotalBits[page]))) >> info_.shift;
-    return static_cast<std::int64_t>(info_.lineResiduals[page])
-           + info_.lineBitOffsets[page] + withinPage + node.field0c;
+    std::int64_t const pageStart =
+        page < info_.pageStartBits.size()
+            ? info_.pageStartBits[page]
+            : static_cast<std::int64_t>(page)
+                  * static_cast<std::int64_t>(info_.avgLineBitsPerPage)
+                  + static_cast<std::int64_t>(static_cast<std::int32_t>(
+                      info_.lineResiduals[page]));
+    return pageStart + info_.lineBitOffsets[page] + withinPage + node.field0c;
 }
 
 bool CLineFile::GetUptoIDs(TNodeRec const& node,
@@ -525,7 +545,7 @@ TLineFileInfo CLineFile::Locate(TBytes const& meta, CData const& data,
 
     info.shift = data.Shift();
     info.mask = data.Mask();
-    info.rawDeltaBits = LoadU32(meta, 0x04);
+    info.rawDeltaBits = LoadU32(meta, 0x24);
     info.deltaEscape = kDefaultDeltaEscape;
     if (info.shift == 0 || info.rawDeltaBits < 1 || info.rawDeltaBits > 32)
         return info;
@@ -546,7 +566,7 @@ TLineFileInfo CLineFile::Locate(TBytes const& meta, CData const& data,
         info.shapeDeltaTree = trees[12].tree;
     for (std::size_t i = 0; i < trees.size() && i < info.trees.size(); ++i)
         info.trees[i] = trees[i].tree;
-    info.nameRefEscapeBits = LoadU32(meta, 0x1c);
+    info.nameRefEscapeBits = LoadU32(meta, 0x0c);
     std::uint32_t const deltaMax =
         deltaTree.leaves.empty()
             ? 0 : *std::max_element(deltaTree.leaves.begin(), deltaTree.leaves.end());

@@ -169,8 +169,8 @@ CFaceFile CFaceFile::FromBuffer(TBytes const& data)
             file.indexA_.reserve(count);
             file.indexB_.reserve(count);
             for (std::size_t i = 0; i < count; ++i) {
-                file.indexA_.push_back(U32Le(data.data() + indexPos + 4 + i * 4));
-                file.indexB_.push_back(U32Le(data.data() + indexPos + 4 + count * 4 + i * 4));
+                file.indexA_.push_back(U32Le(data.data() + indexPos + 4 + i * 8));
+                file.indexB_.push_back(U32Le(data.data() + indexPos + 4 + i * 8 + 4));
             }
         }
     }
@@ -273,33 +273,139 @@ std::vector<TFaceRec> CFaceFile::DecodeAllFaces(TBytes const& dat, TFaceMetInfo 
                                                 std::size_t maxRecords) const
 {
     std::vector<TFaceRec> out;
-    if (!valid_ || !met.valid)
+    if (!valid_ || !met.valid || met.trees.size() < 3)
         return out;
 
-    std::size_t const start = static_cast<std::size_t>(recordsStartOffset_);
-    std::size_t const end = static_cast<std::size_t>(dataOffset_);
-    if (start >= end || end > dat.size())
+    std::uint32_t const bitsCount = met.tail3914;
+    std::uint32_t const bitsOff = met.tail3918;
+    std::uint32_t const bitsSize = met.tail391c;
+    std::uint32_t const entryBits = bitsCount + bitsOff + bitsSize;
+    std::uint32_t const shift = met.tail3924;
+    if (bitsCount == 0 || bitsOff == 0 || bitsSize == 0 || shift == 0 || shift >= 31)
+        return out;
+    if (met.tail790 > 31 || met.tail794 > 31)
+        return out;
+    if (indexCount_ == 0 || indexA_.size() < indexCount_ || indexB_.size() < indexCount_)
         return out;
 
-    std::int32_t const minX = static_cast<std::int32_t>(met.tail788);
-    std::int32_t const minY = static_cast<std::int32_t>(met.tail78c);
+    std::uint32_t const mask = (1u << shift) - 1u;
+    std::uint32_t const maxQuads = indexCount_ << shift;
+    std::int32_t const baseX = static_cast<std::int32_t>(met.tail788);
+    std::int32_t const baseY = static_cast<std::int32_t>(met.tail78c);
+    std::uint32_t const bitsX = met.tail790;
+    std::uint32_t const bitsY = met.tail794;
+    std::uint32_t const escBits = met.tail3910 & 0xffu;
 
-    std::vector<TFaceRec> recs = DecodeRecords(dat, met, start, maxRecords);
-    out.reserve(recs.size());
-    for (TFaceRec const& r : recs) {
-        if (r.pointCount < 3 || r.pointCount > 4096 || r.pointCount != r.points.size() || r.type >= 512)
+    CHuffmanTree const& treeCount = met.trees[0];
+    CHuffmanTree const& treeType = met.trees[1];
+    CHuffmanTree const& treePoint = met.trees[2];
+
+    for (std::uint32_t q = 0; q < maxQuads && out.size() < maxRecords; ++q) {
+        std::uint64_t const bitPos = static_cast<std::uint64_t>(q) * entryBits;
+        std::size_t const bytePos =
+            static_cast<std::size_t>(met.field650) + static_cast<std::size_t>(bitPos >> 3);
+        if (bytePos + 8 > dat.size())
+            break;
+
+        CBitReader32 infoReader(dat.data(), dat.size(), bytePos,
+                                static_cast<std::size_t>(bitPos & 7));
+        std::uint32_t const faceCount = infoReader.NextBits(bitsCount);
+        std::uint32_t const quadOffset = infoReader.NextBits(bitsOff);
+        std::uint32_t const quadSize = infoReader.NextBits(bitsSize);
+        if (faceCount == 0 || quadSize == 0)
             continue;
-        if (r.x < minX || r.y < minY)
+
+        std::uint32_t const page = q >> shift;
+        if (page >= indexCount_)
+            break;
+
+        std::int64_t const fileOff =
+            static_cast<std::int32_t>(indexA_[page])
+            + static_cast<std::int64_t>(met.field64c)
+            + static_cast<std::int64_t>(quadOffset)
+            + ((static_cast<std::int64_t>(static_cast<std::int32_t>(indexB_[page]))
+                * static_cast<std::int64_t>(q & mask)) >> shift);
+        if (fileOff < 0 || static_cast<std::size_t>(fileOff) + quadSize > dat.size())
             continue;
-        bool ok = true;
-        for (auto const& p : r.points) {
-            if (p.first < minX - 1000000 || p.second < minY - 1000000) {
-                ok = false;
-                break;
+
+        std::size_t const startByte = static_cast<std::size_t>(fileOff);
+        std::int64_t const maxBits = static_cast<std::int64_t>(quadSize) * 8;
+        std::vector<TFaceRec> quadFaces;
+        bool quadOk = true;
+
+        try {
+            CBitReader32 reader(dat.data(), dat.size(), startByte, 0);
+            std::uint64_t const startBit = reader.BitPosition();
+            for (std::uint32_t f = 0; f < faceCount; ++f) {
+                if (static_cast<std::int64_t>(reader.BitPosition() - startBit) >= maxBits) {
+                    quadOk = false;
+                    break;
+                }
+                TFaceRec rec;
+                rec.type = treeType.Decode(reader);
+                rec.pointCount = treeCount.Decode(reader);
+                if (rec.pointCount < 2 || rec.pointCount > 4096) {
+                    quadOk = false;
+                    break;
+                }
+
+                std::int32_t px = baseX + static_cast<std::int32_t>(bitsX == 0 ? 0 : reader.NextBits(bitsX));
+                std::int32_t py = baseY + static_cast<std::int32_t>(bitsY == 0 ? 0 : reader.NextBits(bitsY));
+                rec.x = px;
+                rec.y = py;
+                rec.points.reserve(rec.pointCount == 2 ? 4 : rec.pointCount);
+                rec.points.push_back({px, py});
+
+                for (std::uint32_t p = 1; p < rec.pointCount; ++p) {
+                    std::uint32_t dxCode = treePoint.Decode(reader);
+                    if (dxCode == 0x400)
+                        dxCode = treePoint.Decode(reader);
+                    if (dxCode == 0x3ff && escBits > 0 && escBits <= 31)
+                        dxCode = reader.NextBits(escBits);
+                    std::int32_t dx = static_cast<std::int32_t>(dxCode);
+                    if (reader.NextBits(1) != 0)
+                        dx = -dx;
+
+                    std::uint32_t dyCode = treePoint.Decode(reader);
+                    if (dyCode == 0x400)
+                        dyCode = treePoint.Decode(reader);
+                    if (dyCode == 0x3ff && escBits > 0 && escBits <= 31)
+                        dyCode = reader.NextBits(escBits);
+                    std::int32_t dy = static_cast<std::int32_t>(dyCode);
+                    if (reader.NextBits(1) != 0)
+                        dy = -dy;
+
+                    px += dx;
+                    py += dy;
+                    rec.points.push_back({px, py});
+                }
+
+                if (static_cast<std::int64_t>(reader.BitPosition() - startBit) > maxBits + 8) {
+                    quadOk = false;
+                    break;
+                }
+
+                if (rec.pointCount == 2) {
+                    std::int32_t const x0 = rec.points[0].first;
+                    std::int32_t const y0 = rec.points[0].second;
+                    std::int32_t const x1 = rec.points[1].first;
+                    std::int32_t const y1 = rec.points[1].second;
+                    rec.points = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+                    rec.pointCount = 4;
+                }
+                quadFaces.push_back(std::move(rec));
+            }
+        } catch (std::exception const&) {
+            quadOk = false;
+        }
+
+        if (quadOk) {
+            for (TFaceRec& rec : quadFaces) {
+                if (out.size() >= maxRecords)
+                    break;
+                out.push_back(std::move(rec));
             }
         }
-        if (ok)
-            out.push_back(r);
     }
     return out;
 }

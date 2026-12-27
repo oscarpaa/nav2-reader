@@ -437,12 +437,16 @@ int RoadMinZoom(std::uint8_t roadClass) {
 }
 
 Color FaceColor(std::uint32_t type) {
-    // Neutral palette by type buckets.
-    if (type == 0) return {0.78f, 0.88f, 0.98f, 1.0f}; // water-like
-    if (type == 1) return {0.80f, 0.90f, 0.78f, 1.0f}; // park-like
-    if (type == 2) return {0.92f, 0.90f, 0.84f, 1.0f}; // land
-    if (type == 3) return {0.88f, 0.86f, 0.84f, 1.0f}; // built
-    return {0.86f, 0.87f, 0.83f, 1.0f};
+    // Palette ordered by face layer category.
+    if (type == 0 || type == 1 || type == 12)
+        return {0.72f, 0.84f, 0.94f, 1.0f}; // water / sea / river
+    if (type == 40 || type == 50 || type == 60 || type == 70 || type == 71)
+        return {0.79f, 0.88f, 0.75f, 1.0f}; // park / forest / green area
+    if (type == 20)
+        return {0.87f, 0.85f, 0.81f, 1.0f}; // built-up / urban
+    if (type == 2 || type == 3 || type == 4 || type == 5 || type == 6 || type == 10)
+        return {0.85f, 0.84f, 0.80f, 1.0f}; // landuse / facilities
+    return {0.89f, 0.88f, 0.84f, 1.0f};
 }
 
 int FaceMinZoom(std::uint32_t /*type*/) {
@@ -498,8 +502,13 @@ void AddPolygonToTile(MapTile& tile, const std::vector<MapPoint>& points, Color 
     }
 
     const auto base = static_cast<std::uint16_t>(layer->vertices.size());
-    for (const MapPoint& p : points)
+    for (const MapPoint& p : points) {
         layer->vertices.push_back(p);
+        tile.minX = std::min(tile.minX, p.x);
+        tile.minY = std::min(tile.minY, p.y);
+        tile.maxX = std::max(tile.maxX, p.x);
+        tile.maxY = std::max(tile.maxY, p.y);
+    }
     for (std::uint16_t idx : localIndices)
         layer->indices.push_back(static_cast<std::uint16_t>(base + idx));
 }
@@ -531,7 +540,7 @@ bool LoadSegmentCache(const std::filesystem::path& cachePath, std::vector<MapDec
         return false;
     SegmentCacheHeader h{};
     in.read(reinterpret_cast<char*>(&h), sizeof(h));
-    if (!in || std::memcmp(h.magic, "N2SEGS5", 7) != 0 || h.version != 5)
+    if (!in || std::memcmp(h.magic, "N2SEGS7", 7) != 0 || h.version != 7)
         return false;
     segments.resize(h.count);
     in.read(reinterpret_cast<char*>(segments.data()), static_cast<std::streamsize>(static_cast<std::size_t>(h.count) * sizeof(MapDecoder::SegmentData)));
@@ -548,8 +557,8 @@ void SaveSegmentCache(const std::filesystem::path& cachePath, const std::vector<
     if (!out)
         return;
     SegmentCacheHeader h{};
-    std::memcpy(h.magic, "N2SEGS5", 7);
-    h.version = 5;
+    std::memcpy(h.magic, "N2SEGS7", 7);
+    h.version = 7;
     h.count = static_cast<std::uint32_t>(segments.size());
     h.minX = minX; h.minY = minY; h.maxX = maxX; h.maxY = maxY;
     out.write(reinterpret_cast<const char*>(&h), sizeof(h));
@@ -569,6 +578,41 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
     if (dir.empty() || !std::filesystem::exists(dir)) {
         std::cerr << "Map directory not found: " << dir << std::endl;
         return false;
+    }
+
+    std::vector<MapDecoder::FaceData> faces;
+    const std::filesystem::path facesDatPath = dir / "faces.dat";
+    const std::filesystem::path facesMetPath = dir / "faces.met";
+    if (std::filesystem::exists(facesDatPath) && std::filesystem::exists(facesMetPath)) {
+        const nav2::TBytes facesDat = ReadBytes(facesDatPath);
+        const nav2::TFaceMetInfo facesMet = nav2::CFaceFile::ParseMet(ReadBytes(facesMetPath));
+        const nav2::CFaceFile faceFile = nav2::CFaceFile::FromBuffer(facesDat);
+        if (faceFile.Valid() && facesMet.valid) {
+            const std::vector<nav2::TFaceRec> recs =
+                faceFile.DecodeAllFaces(facesDat, facesMet, 50000);
+            faces.reserve(recs.size());
+            for (const nav2::TFaceRec& rec : recs) {
+                if (rec.points.size() < 3 || rec.points.size() > 512)
+                    continue;
+                MapDecoder::FaceData fd;
+                fd.type = rec.type;
+                fd.points.reserve(rec.points.size());
+                bool ok = true;
+                for (const auto& pt : rec.points) {
+                    const nav2::TGeoPoint geo = nav2::CGeoProjection::ToGeo(pt.first, pt.second);
+                    if (geo.longitude < -180.0 || geo.longitude > 180.0
+                        || geo.latitude < -90.0 || geo.latitude > 90.0) {
+                        ok = false;
+                        break;
+                    }
+                    fd.points.push_back(MapPoint{static_cast<float>(geo.longitude),
+                                                 static_cast<float>(geo.latitude)});
+                }
+                if (ok && fd.points.size() >= 3)
+                    faces.push_back(std::move(fd));
+            }
+            std::cerr << "Decoded faces: " << faces.size() << std::endl;
+        }
     }
 
     std::vector<MapDecoder::SegmentData> segments;
@@ -645,7 +689,7 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
                     return false;
             }
             if ((count % 50000) == 0) {
-                BuildTiles(segments);
+                BuildTiles(segments, faces);
             }
             return count < maxSegments;
         });
@@ -654,11 +698,12 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
         std::cerr << "Saved segment cache: " << cachePath << " (" << segments.size() << " segments)" << std::endl;
     }
 
-    BuildTiles(segments);
+    BuildTiles(segments, faces);
     return true;
 }
 
-void MapDecoder::BuildTiles(const std::vector<MapDecoder::SegmentData>& segments) {
+void MapDecoder::BuildTiles(const std::vector<MapDecoder::SegmentData>& segments,
+                            const std::vector<MapDecoder::FaceData>& faces) {
     std::vector<MapTile> tiles;
     if (segments.empty() || !(minX_ <= maxX_ && minY_ <= maxY_)) {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -687,6 +732,24 @@ void MapDecoder::BuildTiles(const std::vector<MapDecoder::SegmentData>& segments
             tile.maxX = (tx + 1) * kTileSizeDeg;
             tile.maxY = (ty + 1) * kTileSizeDeg;
         }
+    }
+
+    for (const MapDecoder::FaceData& face : faces) {
+        if (face.points.size() < 3)
+            continue;
+        float cx = 0.0f;
+        float cy = 0.0f;
+        for (const MapPoint& p : face.points) {
+            cx += p.x;
+            cy += p.y;
+        }
+        cx /= static_cast<float>(face.points.size());
+        cy /= static_cast<float>(face.points.size());
+        const TileCoord tc = TileForPoint(cx, cy);
+        if (tc.x < minTile.x || tc.x > maxTile.x || tc.y < minTile.y || tc.y > maxTile.y)
+            continue;
+        MapTile& tile = tiles[FlatTileIndex(tc.x, tc.y, minTile.x, minTile.y, tilesX)];
+        AddPolygonToTile(tile, face.points, FaceColor(face.type), FaceMinZoom(face.type));
     }
 
     for (const MapDecoder::SegmentData& seg : segments) {

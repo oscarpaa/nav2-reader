@@ -51,6 +51,11 @@ public:
         std::uint8_t roadClass = 0;
     };
 
+    struct FaceData {
+        std::vector<MapPoint> points;
+        std::uint32_t type = 0;
+    };
+
     bool Load(const std::string& path, const std::string& ttgoBifPath);
     const std::vector<MapTile>& Tiles() const { return tiles_; }
     float MinX() const { return minX_; }
@@ -64,7 +69,8 @@ public:
 
 
 private:
-    void BuildTiles(const std::vector<SegmentData>& segments);
+    void BuildTiles(const std::vector<SegmentData>& segments,
+                    const std::vector<FaceData>& faces);
 
     mutable std::mutex mutex_;
     std::vector<MapTile> tiles_;
