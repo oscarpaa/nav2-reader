@@ -307,9 +307,147 @@ bool CData::LoadNodeQuadInfoFromBuffer(TBytes const& infoBuf, TBytes const& data
         nodeQuadBaseBit_ = baseBit;
         nodeQuadLevel_ = foundLevel;
         nodeQuadBitCount_ = foundBitCount;
+        nodeQuadData_ = dataBuf;
         return true;
     }
     return false;
+}
+
+bool CData::LoadNodeQuadInfoFromReadMapInfo(TBytes const& mapInfoStream, TBytes const& nodeQuadStream)
+{
+    // Sequential read following CData::ReadMapInfo.
+    // ReadMapInfo reads the map header from the main stream (mapinfo.dat, magic "STREET")
+    // and reads the node quad info (CData+0x356c, 0x74 bytes) from pCStack_49c.
+    // For version > 699 pCStack_49c is the split stream (tables.dat).
+
+    auto readU32 = [](TBytes const& buf, std::size_t pos, std::uint32_t& out) -> bool {
+        if (pos + 4 > buf.size())
+            return false;
+        out = LoadU32(buf, pos);
+        return true;
+    };
+
+    std::size_t mapPos = 0;
+    if (mapInfoStream.size() < 10)
+        return false;
+
+    // 6-byte magic + 4-byte version (ReadMapInfo: Read 6, ReadLittle2Host version).
+    static constexpr unsigned char kMagic[6] = {'S', 'T', 'R', 'E', 'E', 'T'};
+    if (std::memcmp(mapInfoStream.data(), kMagic, 6) != 0)
+        return false;
+    mapPos += 6;
+
+    std::uint32_t version = 0;
+    if (!readU32(mapInfoStream, mapPos, version))
+        return false;
+    mapPos += 4;
+
+    // Version range check (original: version - 200U <= 610).
+    if (version - 200u > 610u)
+        return false;
+
+    const bool split = (version > 699u);
+
+    // For version > 499: read flags (4 bytes) from the main stream.
+    std::uint32_t flags = 0;
+    bool hasFlags = false;
+    if (version > 499u) {
+        if (!readU32(mapInfoStream, mapPos, flags))
+            return false;
+        mapPos += 4;
+        hasFlags = true;
+
+        const std::uint32_t flagByte0 = flags & 0xffu;
+        // Original guard: flagByte0 < 0xb and bit set in 1278 (0x4FE).
+        if (flagByte0 >= 11u)
+            return false;
+        const std::uint32_t mask = 1278u;
+        if (((1u << flagByte0) & mask) == 0u)
+            return false;
+
+        // Flag parsing consumes no extra stream bytes except the optional block below.
+        const std::uint32_t upperFlags = flags >> 8;
+        (void)upperFlags;
+
+        // Original: if ((flags & 0x800000) != 0 && version > 699) read 16 bytes + 4 bytes.
+        if (((flags & 0x800000u) != 0u) && split) {
+            // 16 single-byte reads + 1 u32 read from main stream.
+            if (mapPos + 16 + 4 > mapInfoStream.size())
+                return false;
+            mapPos += 16;
+            mapPos += 4;
+        }
+    } else {
+        // version <= 499: no flags read, falls through to LAB_00862f04.
+        (void)hasFlags;
+    }
+
+    // LAB_00862f04: derived flags only, no stream reads.
+    // Next read in sequence: CGameFileCache_Read(pCStack_49c, this+0x356c, 0x74, 0)
+    // For split (version > 699) pCStack_49c is the tables stream, cursor starts at 0.
+    // For non-split pCStack_49c is the main stream, cursor continues at mapPos.
+    TBytes const& quadStream = split ? nodeQuadStream : mapInfoStream;
+    std::size_t quadPos = split ? 0u : mapPos;
+
+    if (quadPos + 0x74 > quadStream.size())
+        return false;
+
+    TQuadInfo q = ParseQuadInfo(quadStream, quadPos);
+    if (q.bitsPerRecord < 16 || q.bitsPerRecord > 200)
+        return false;
+    bool hasLevels = false;
+    for (int i = 0; i < 6; ++i) {
+        if (q.levelCount[i] != 0) {
+            hasLevels = true;
+            break;
+        }
+    }
+    if (!hasLevels)
+        return false;
+
+    // baseBit is the file cursor after reading 0x74 bytes (byte offset).
+    std::uint32_t const baseBit = static_cast<std::uint32_t>(quadPos + 0x74);
+
+    // Original then seeks forward by field00 on the same stream.
+    // The quad bitstream data is addressed by baseBit (byte base) in that stream.
+    // Accept the block if it can produce valid quads for node ranges.
+    bool ok = false;
+    int foundLevel = 0;
+    int foundBitCount = 4;
+    for (int bitCountTry : {4, 0}) {
+        for (int level = 0; level < 6 && !ok; ++level) {
+            if (q.levelCount[level] == 0)
+                continue;
+            CQuadTree t;
+            if (t.Construct(&q, &quadStream, baseBit, level, bitCountTry) != 0)
+                continue;
+            t.FindStart(q.rectLeft, q.rectTop, q.rectRight, q.rectBottom);
+            TQuadRecord rec;
+            int good = 0;
+            for (int i = 0; i < 8 && t.FindNext(rec, 0); ++i) {
+                if (rec.nodeCount == 0)
+                    continue;
+                std::uint64_t const endNode = static_cast<std::uint64_t>(rec.nodeStart) + rec.nodeCount;
+                if (endNode > nodeCount_ + 4096u)
+                    continue;
+                ++good;
+            }
+            if (good > 0) {
+                ok = true;
+                foundLevel = level;
+                foundBitCount = bitCountTry;
+            }
+        }
+    }
+    if (!ok)
+        return false;
+
+    nodeQuadInfo_ = q;
+    nodeQuadBaseBit_ = baseBit;
+    nodeQuadLevel_ = foundLevel;
+    nodeQuadBitCount_ = foundBitCount;
+    nodeQuadData_ = quadStream;
+    return true;
 }
 
 bool CData::LoadFaceQuadInfoFromBuffer(TBytes const& buf, std::uint32_t /*expectedLevel0Count*/)
@@ -340,6 +478,7 @@ bool CData::LoadFaceQuadInfoFromBuffer(TBytes const& buf, std::uint32_t /*expect
         return false;
     faceQuadInfo_ = q;
     faceQuadBaseBit_ = baseBit;
+    faceQuadData_ = buf;
     return true;
 }
 

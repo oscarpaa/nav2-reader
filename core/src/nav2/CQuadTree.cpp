@@ -123,13 +123,14 @@ bool CQuadTree::GetQuad(TQuadRecord& out, std::int32_t index, int mode)
 {
     if (!info_ || !data_ || info_->bitsPerRecord == 0)
         return false;
-    std::uint64_t const bitPos = static_cast<std::uint64_t>(bitBase_)
-        + static_cast<std::uint64_t>(info_->bitsPerRecord) * static_cast<std::uint64_t>(index);
-    std::size_t const byteOffset = static_cast<std::size_t>(bitPos >> 3);
+    std::uint64_t const recordBitPos =
+        static_cast<std::uint64_t>(info_->bitsPerRecord) * static_cast<std::uint64_t>(index);
+    std::size_t const byteOffset = static_cast<std::size_t>(bitBase_)
+        + static_cast<std::size_t>(recordBitPos >> 3);
     if (byteOffset >= data_->size())
         return false;
     CBitReader32 reader(data_->data(), data_->size(), byteOffset,
-                        static_cast<std::size_t>(bitPos & 7));
+                        static_cast<std::size_t>(recordBitPos & 7));
     out = TQuadRecord{};
     out.index = index;
     std::uint32_t const isInternal = static_cast<std::uint32_t>(reader.NextBits(1));

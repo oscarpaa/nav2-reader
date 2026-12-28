@@ -988,10 +988,18 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
                 if (!qf) return {};
                 return nav2::TBytes((std::istreambuf_iterator<char>(qf)), std::istreambuf_iterator<char>());
             };
+
+            nav2::TBytes mapInfoBytes = loadBuf("mapinfo.dat");
+            nav2::TBytes tablesBytes = loadBuf("tables.dat");
             nav2::TBytes cnodeBytes = loadBuf("cnode.dat");
             nav2::TBytes clineBytes = loadBuf("cline.dat");
+
             bool nodeLoaded = false;
-            if (!clineBytes.empty() && !cnodeBytes.empty())
+            if (!mapInfoBytes.empty() && !tablesBytes.empty())
+                nodeLoaded = geom.Nodes().LoadNodeQuadInfoFromReadMapInfo(mapInfoBytes, tablesBytes);
+            if (!nodeLoaded && !mapInfoBytes.empty() && !cnodeBytes.empty())
+                nodeLoaded = geom.Nodes().LoadNodeQuadInfoFromReadMapInfo(mapInfoBytes, cnodeBytes);
+            if (!nodeLoaded && !clineBytes.empty() && !cnodeBytes.empty())
                 nodeLoaded = geom.Nodes().LoadNodeQuadInfoFromBuffer(clineBytes, cnodeBytes);
             if (!nodeLoaded && !cnodeBytes.empty())
                 nodeLoaded = geom.Nodes().LoadNodeQuadInfoFromBuffer(cnodeBytes, cnodeBytes);
@@ -1008,121 +1016,86 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
         segments.reserve(200000);
         std::cerr << "Decoding road segments (nodes=" << geom.NodeCount() << ")..." << std::endl;
 
-        // Build a quad stream and iterate it with CQuadTree/CAreaResolver,
-        // matching the original quad-based node iteration structure.
+        // Iterate node ranges via CQuadTree/CAreaResolver when the real
+        // node quad info (CData+0x356c) is loaded. Otherwise fall back to
+        // direct node iteration.
         const std::uint32_t nodeCount = static_cast<std::uint32_t>(geom.NodeCount());
-        const std::uint32_t pageCount = geom.Nodes().PageCount();
-        std::uint32_t pageShift = 0;
-        while ((1u << (pageShift + 1)) <= (nodeCount / std::max(1u, pageCount)) + 1)
-            ++pageShift;
 
-        nav2::TQuadInfo qi = geom.Nodes().NodeQuadInfo();
-        nav2::TBytes const* qdata = &geom.Nodes().CNodeData();
-        std::uint32_t qBaseBit = geom.Nodes().NodeQuadBaseBit();
-
-        // Fallback: synthetic one-leaf-per-page quad stream when the real
-        // TQuadInfo block has not been loaded.
-        nav2::TBytes synthBuf;
-        if (qi.bitsPerRecord == 0 || qi.levelCount[0] == 0) {
-            std::uint32_t const recordCount = pageCount;
-            qi = nav2::TQuadInfo{};
-            qi.levelStart[0] = 0;
-            qi.levelCount[0] = recordCount;
-            qi.rectLeft = -2000000000;
-            qi.rectTop = -2000000000;
-            qi.rectRight = 2000000000;
-            qi.rectBottom = 2000000000;
-            qi.baseNodeCount = 0;
-            qi.baseSortPos = 0;
-            qi.manyBitsA0 = 32;
-            qi.manyBitsA1 = 32;
-            qi.manyBitsB0 = 1;
-            qi.manyBitsB1 = 1;
-            qi.bitsPerRecord = 65; // 1 (leaf flag) + 32 + 32
-
-            synthBuf.assign(static_cast<std::size_t>((static_cast<std::uint64_t>(recordCount) * 65 + 7) / 8), 0);
-            auto setBit = [&](std::uint64_t bit) {
-                synthBuf[static_cast<std::size_t>(bit >> 3)] |= static_cast<std::uint8_t>(1u << (bit & 7));
+        auto processSegment = [&](const nav2::TRoadSegment& seg) {
+            if (seg.ferry)
+                return;
+            auto pushEdge = [&](double ax, double ay, double bx, double by) {
+                const float x0 = static_cast<float>(ax);
+                const float y0 = static_cast<float>(ay);
+                const float x1 = static_cast<float>(bx);
+                const float y1 = static_cast<float>(by);
+                if (x0 < -180.0f || x0 > 180.0f || x1 < -180.0f || x1 > 180.0f
+                    || y0 < -90.0f || y0 > 90.0f || y1 < -90.0f || y1 > 90.0f) {
+                    return;
+                }
+                minX_ = std::min(minX_, std::min(x0, x1));
+                minY_ = std::min(minY_, std::min(y0, y1));
+                maxX_ = std::max(maxX_, std::max(x0, x1));
+                maxY_ = std::max(maxY_, std::max(y0, y1));
+                segments.push_back({x0, y0, x1, y1,
+                                    static_cast<std::uint8_t>(seg.roadClass),
+                                    static_cast<std::uint8_t>((seg.rawClassCode >> 4) & 0xfu),
+                                    static_cast<std::uint8_t>(seg.subClass),
+                                    seg.fromNode,
+                                    seg.toNode});
             };
-            for (std::uint32_t i = 0; i < recordCount; ++i) {
-                std::uint64_t bp = static_cast<std::uint64_t>(i) * 65;
-                bp += 1;
-                std::uint32_t const nodeStart = i << pageShift;
-                std::uint32_t const countInPage = std::min(1u << pageShift, nodeCount - std::min(nodeCount, nodeStart));
-                for (int b = 0; b < 32; ++b, ++bp)
-                    if ((nodeStart >> b) & 1u)
-                        setBit(bp);
-                for (int b = 0; b < 32; ++b, ++bp)
-                    if ((countInPage >> b) & 1u)
-                        setBit(bp);
+
+            if (seg.shapePoints.empty()) {
+                pushEdge(seg.from.longitude, seg.from.latitude, seg.to.longitude, seg.to.latitude);
+            } else {
+                double px = seg.from.longitude;
+                double py = seg.from.latitude;
+                for (const auto& sp : seg.shapePoints) {
+                    pushEdge(px, py, sp.longitude, sp.latitude);
+                    px = sp.longitude;
+                    py = sp.latitude;
+                }
+                pushEdge(px, py, seg.to.longitude, seg.to.latitude);
             }
-            qdata = &synthBuf;
-            qBaseBit = 0;
-        }
+        };
 
-        nav2::TQuadInfo const* faceQi = (geom.Nodes().FaceQuadInfo().bitsPerRecord != 0) ? &geom.Nodes().FaceQuadInfo() : nullptr;
-        nav2::TBytes const* faceData = faceQi ? &geom.Nodes().CNodeData() : nullptr;
-        std::uint32_t faceBase = geom.Nodes().FaceQuadBaseBit();
+        const nav2::TQuadInfo& realQi = geom.Nodes().NodeQuadInfo();
+        const bool hasRealNodeQuad = realQi.bitsPerRecord != 0 && realQi.levelCount[0] != 0;
+        if (hasRealNodeQuad) {
+            nav2::TBytes const* qdata = &geom.Nodes().NodeQuadData();
+            std::uint32_t qBaseBit = geom.Nodes().NodeQuadBaseBit();
+            const int nodeBitCount = geom.Nodes().NodeQuadBitCount();
+            nav2::TQuadInfo const* faceQi = (geom.Nodes().FaceQuadInfo().bitsPerRecord != 0) ? &geom.Nodes().FaceQuadInfo() : nullptr;
+            nav2::TBytes const* faceData = (faceQi && !geom.Nodes().FaceQuadData().empty()) ? &geom.Nodes().FaceQuadData() : nullptr;
+            if (!faceData)
+                faceQi = nullptr;
+            std::uint32_t faceBase = geom.Nodes().FaceQuadBaseBit();
 
-        const int nodeLevel = (qi.bitsPerRecord != 0 && geom.Nodes().NodeQuadInfo().bitsPerRecord != 0)
-            ? geom.Nodes().NodeQuadLevel() : 0;
-        const int nodeBitCount = (geom.Nodes().NodeQuadInfo().bitsPerRecord != 0)
-            ? geom.Nodes().NodeQuadBitCount() : 0;
-
-        nav2::CAreaResolver resolver;
-        resolver.Init(&qi, qdata, qBaseBit, nodeLevel, nodeBitCount, faceQi, faceData, faceBase, 0, 0);
-        resolver.GetFirstQuad(0, 3, -2000000000, -2000000000, 2000000000, 2000000000);
-
-        std::int32_t qNodeStart = 0;
-        std::int32_t qNodeCount = 0;
-        std::int32_t qLeft = 0;
-        std::int32_t qTop = 0;
-        std::int32_t qRight = 0;
-        std::int32_t qBottom = 0;
-        while (resolver.GetNextQuad(qNodeStart, qNodeCount, qLeft, qTop, qRight, qBottom)) {
-            const std::uint32_t start = static_cast<std::uint32_t>(std::max(0, qNodeStart));
-            const std::uint32_t end = std::min(nodeCount, start + static_cast<std::uint32_t>(std::max(0, qNodeCount)));
             std::vector<nav2::TRoadSegment> segs;
-            for (std::uint32_t nodeId = start; nodeId < end; ++nodeId) {
-                if (!geom.GetNodeSegments(nodeId, segs))
+            for (int level = 0; level < 6; ++level) {
+                if (realQi.levelCount[level] == 0)
                     continue;
-                for (const nav2::TRoadSegment& seg : segs) {
-                    if (seg.ferry)
-                        continue;
-                    if (nodeId != std::min(seg.fromNode, seg.toNode))
-                        continue;
-                    auto pushEdge = [&](double ax, double ay, double bx, double by) {
-                        const float x0 = static_cast<float>(ax);
-                        const float y0 = static_cast<float>(ay);
-                        const float x1 = static_cast<float>(bx);
-                        const float y1 = static_cast<float>(by);
-                        if (x0 < -180.0f || x0 > 180.0f || x1 < -180.0f || x1 > 180.0f
-                            || y0 < -90.0f || y0 > 90.0f || y1 < -90.0f || y1 > 90.0f) {
-                            return;
-                        }
-                        minX_ = std::min(minX_, std::min(x0, x1));
-                        minY_ = std::min(minY_, std::min(y0, y1));
-                        maxX_ = std::max(maxX_, std::max(x0, x1));
-                        maxY_ = std::max(maxY_, std::max(y0, y1));
-                        segments.push_back({x0, y0, x1, y1,
-                                            static_cast<std::uint8_t>(seg.roadClass),
-                                            static_cast<std::uint8_t>((seg.rawClassCode >> 4) & 0xfu),
-                                            static_cast<std::uint8_t>(seg.subClass),
-                                            seg.fromNode,
-                                            seg.toNode});
-                    };
+                nav2::CAreaResolver resolver;
+                resolver.Init(&realQi, qdata, qBaseBit, level, nodeBitCount, faceQi, faceData, faceBase, 0, 0);
+                resolver.GetFirstQuad(0, 3, realQi.rectLeft, realQi.rectTop, realQi.rectRight, realQi.rectBottom);
 
-                    if (seg.shapePoints.empty()) {
-                        pushEdge(seg.from.longitude, seg.from.latitude, seg.to.longitude, seg.to.latitude);
-                    } else {
-                        double px = seg.from.longitude;
-                        double py = seg.from.latitude;
-                        for (const auto& sp : seg.shapePoints) {
-                            pushEdge(px, py, sp.longitude, sp.latitude);
-                            px = sp.longitude;
-                            py = sp.latitude;
+                std::int32_t qNodeStart = 0;
+                std::int32_t qNodeCount = 0;
+                std::int32_t qLeft = 0;
+                std::int32_t qTop = 0;
+                std::int32_t qRight = 0;
+                std::int32_t qBottom = 0;
+                while (resolver.GetNextQuad(qNodeStart, qNodeCount, qLeft, qTop, qRight, qBottom)) {
+                    const std::uint32_t start = static_cast<std::uint32_t>(std::max(0, qNodeStart));
+                    const std::uint32_t end = std::min(nodeCount, start + static_cast<std::uint32_t>(std::max(0, qNodeCount)));
+                    for (std::uint32_t nodeId = start; nodeId < end; ++nodeId) {
+                        if (!geom.GetNodeSegments(nodeId, segs))
+                            continue;
+                        for (const nav2::TRoadSegment& seg : segs) {
+                            if (nodeId != std::min(seg.fromNode, seg.toNode))
+                                continue;
+                            processSegment(seg);
                         }
-                        pushEdge(px, py, seg.to.longitude, seg.to.latitude);
                     }
                 }
             }

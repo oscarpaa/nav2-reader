@@ -68,18 +68,23 @@ public:
     int NodeQuadLevel() const { return nodeQuadLevel_; }
     int NodeQuadBitCount() const { return nodeQuadBitCount_; }
     TBytes const& CNodeData() const { return cnode_; }
+    TBytes const& NodeQuadData() const { return nodeQuadData_.empty() ? cnode_ : nodeQuadData_; }
+    TBytes const& FaceQuadData() const { return faceQuadData_; }
 
     static TQuadInfo ParseQuadInfo(TBytes const& data, std::size_t offset);
     void LoadNodeQuadInfo(TBytes const& data, std::size_t offset, std::uint32_t baseBit);
     void LoadFaceQuadInfo(TBytes const& data, std::size_t offset, std::uint32_t baseBit);
     bool LoadNodeQuadInfoFromBuffer(TBytes const& infoBuf, TBytes const& dataBuf);
     bool LoadFaceQuadInfoFromBuffer(TBytes const& buf, std::uint32_t expectedLevel0Count);
+    bool LoadNodeQuadInfoFromReadMapInfo(TBytes const& mapInfoStream, TBytes const& nodeQuadStream);
 
 private:
     void LocateDescriptorTable();
 
     TBytes meta_;
     TBytes cnode_;
+    TBytes nodeQuadData_;
+    TBytes faceQuadData_;
     TQuadInfo nodeQuadInfo_{};      // CData+0x356c (0x74 bytes)
     TQuadInfo faceQuadInfo_{};      // CData+0x35e4 (0x74 bytes)
     std::uint32_t nodeQuadBaseBit_ = 0;

@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <set>
 #include <utility>
 
 namespace nav2 {
@@ -99,28 +98,6 @@ bool CMapGeometry::GetNodeSegments(std::uint32_t nodeId,
         out.push_back(segment);
     }
     return true;
-}
-
-void CMapGeometry::ForEachSegment(
-    std::function<bool(TRoadSegment const&)> const& visitor) const
-{
-    if (!Valid() || !visitor)
-        return;
-    std::vector<TRoadSegment> segments;
-    segments.reserve(8);
-    std::set<std::pair<std::uint32_t, std::uint32_t>> visited;
-    for (std::uint32_t nodeId = 0; nodeId < data_.NodeCount(); ++nodeId) {
-        if (!GetNodeSegments(nodeId, segments))
-            continue;
-        for (TRoadSegment const& segment : segments) {
-            std::uint32_t const lo = std::min(segment.fromNode, segment.toNode);
-            std::uint32_t const hi = std::max(segment.fromNode, segment.toNode);
-            if (!visited.insert({lo, hi}).second)
-                continue;
-            if (!visitor(segment))
-                return;
-        }
-    }
 }
 
 } // namespace nav2
