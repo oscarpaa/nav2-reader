@@ -386,11 +386,19 @@ void CleanPolygon(std::vector<MapPoint>& points) {
     }
 }
 
-std::vector<std::uint16_t> TriangulatePolygon(std::vector<MapPoint> points) {
+struct TTriangulation {
+    std::vector<MapPoint> points;
     std::vector<std::uint16_t> indices;
+};
+
+TTriangulation TriangulatePolygon(std::vector<MapPoint> points) {
+    TTriangulation result;
     CleanPolygon(points);
-    if (points.size() < 3)
-        return indices;
+    if (points.size() < 3) {
+        result.points = points;
+        return result;
+    }
+    std::vector<std::uint16_t> indices;
 
     float area2 = 0.0f;
     for (std::size_t i = 0; i < points.size(); ++i) {
@@ -398,8 +406,11 @@ std::vector<std::uint16_t> TriangulatePolygon(std::vector<MapPoint> points) {
         const MapPoint& p1 = points[(i + 1) % points.size()];
         area2 += p0.x * p1.y - p1.x * p0.y;
     }
-    if (std::abs(area2) < 1e-12f)
-        return indices;
+    if (std::abs(area2) < 1e-12f) {
+        result.points = points;
+        result.indices = indices;
+        return result;
+    }
     if (area2 < 0.0f)
         std::reverse(points.begin(), points.end());
 
@@ -445,6 +456,34 @@ std::vector<std::uint16_t> TriangulatePolygon(std::vector<MapPoint> points) {
                     break;
                 }
             }
+            if (ear) {
+                auto orient = [](const MapPoint& p, const MapPoint& q, const MapPoint& r) -> int {
+                    const float v = (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+                    if (v > 1e-9f) return 1;
+                    if (v < -1e-9f) return -1;
+                    return 0;
+                };
+                auto segInter = [&](const MapPoint& p1, const MapPoint& q1, const MapPoint& p2, const MapPoint& q2) -> bool {
+                    const int o1 = orient(p1, q1, p2);
+                    const int o2 = orient(p1, q1, q2);
+                    const int o3 = orient(p2, q2, p1);
+                    const int o4 = orient(p2, q2, q1);
+                    if (o1 != 0 && o2 != 0 && o3 != 0 && o4 != 0)
+                        return (o1 != o2 && o3 != o4);
+                    return false;
+                };
+                std::size_t u = i0;
+                do {
+                    const std::size_t u2 = next[u];
+                    if (u != i0 && u != i2 && u2 != i0 && u2 != i2) {
+                        if (segInter(a, c, points[u], points[u2])) {
+                            ear = false;
+                            break;
+                        }
+                    }
+                    u = u2;
+                } while (u != i0);
+            }
         }
 
         if (ear) {
@@ -473,7 +512,21 @@ std::vector<std::uint16_t> TriangulatePolygon(std::vector<MapPoint> points) {
         indices.push_back(static_cast<std::uint16_t>(v1));
         indices.push_back(static_cast<std::uint16_t>(v2));
     }
-    return indices;
+    if (indices.size() < (n - 2) * 3) {
+        std::vector<std::uint16_t> fan;
+        fan.reserve((n - 2) * 3);
+        for (std::size_t i = 1; i + 1 < n; ++i) {
+            fan.push_back(0);
+            fan.push_back(static_cast<std::uint16_t>(i));
+            fan.push_back(static_cast<std::uint16_t>(i + 1));
+        }
+        result.points = points;
+        result.indices = std::move(fan);
+        return result;
+    }
+    result.points = points;
+    result.indices = std::move(indices);
+    return result;
 }
 
 struct TRoadStyle {
@@ -788,15 +841,17 @@ void AddPolygonToLayers(std::vector<MapLayer>& layers, const std::vector<MapPoin
     if (points.size() < 3 || points.size() > 65535)
         return;
 
-    std::vector<std::uint16_t> localIndices = TriangulatePolygon(points);
-    if (localIndices.empty())
+    const TTriangulation tri = TriangulatePolygon(points);
+    if (tri.indices.empty() || tri.points.empty())
+        return;
+    if (tri.points.size() > 65535)
         return;
 
     MapLayer* layer = nullptr;
     for (MapLayer& l : layers) {
         if (l.kind == LayerKind::Fill && l.minZoom == minZoom && l.zOrder == zOrder
             && l.color.r == color.r && l.color.g == color.g && l.color.b == color.b && l.color.a == color.a
-            && l.vertices.size() + points.size() <= 65535) {
+            && l.vertices.size() + tri.points.size() <= 65535) {
             layer = &l;
             break;
         }
@@ -812,9 +867,9 @@ void AddPolygonToLayers(std::vector<MapLayer>& layers, const std::vector<MapPoin
     }
 
     const auto base = static_cast<std::uint16_t>(layer->vertices.size());
-    for (const MapPoint& p : points)
+    for (const MapPoint& p : tri.points)
         layer->vertices.push_back(p);
-    for (std::uint16_t idx : localIndices)
+    for (std::uint16_t idx : tri.indices)
         layer->indices.push_back(static_cast<std::uint16_t>(base + idx));
 }
 
