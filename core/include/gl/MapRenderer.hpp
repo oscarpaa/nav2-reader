@@ -54,6 +54,7 @@ private:
     int uFillColor_ = -1;
     int uLineMvp_ = -1;
     int uLineWorldPerPixel_ = -1;
+    int uLineAlpha_ = -1;
     int viewportWidth_ = 1;
     int viewportHeight_ = 1;
     int uploadedBucket_ = -1;

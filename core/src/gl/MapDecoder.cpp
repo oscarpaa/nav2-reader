@@ -485,22 +485,22 @@ struct TRoadStyle {
 TRoadStyle RoadStyle(std::uint8_t roadClass, std::uint8_t classNibble) {
     TRoadStyle s;
     switch (roadClass) {
-    case 0:  s = {{0.95f, 0.47f, 0.22f, 1.0f}, 6.0f, 0}; break;
-    case 1:  s = {{0.98f, 0.66f, 0.26f, 1.0f}, 5.0f, 1}; break;
-    case 2:  s = {{0.99f, 0.84f, 0.42f, 1.0f}, 4.2f, 1}; break;
-    case 3:  s = {{0.99f, 0.92f, 0.68f, 1.0f}, 3.5f, 2}; break;
-    case 4:  s = {{0.98f, 0.97f, 0.92f, 1.0f}, 3.0f, 2}; break;
+    case 0:  s = {{0.95f, 0.47f, 0.22f, 1.0f}, 6.0f, 0}; break;  // motorway
+    case 1:  s = {{0.98f, 0.66f, 0.26f, 1.0f}, 5.2f, 6}; break;  // trunk / autovia
+    case 2:  s = {{0.99f, 0.84f, 0.42f, 1.0f}, 4.2f, 10}; break; // primary
+    case 3:  s = {{0.99f, 0.92f, 0.68f, 1.0f}, 3.5f, 12}; break; // secondary
+    case 4:  s = {{0.98f, 0.97f, 0.92f, 1.0f}, 3.0f, 14}; break; // tertiary
     case 5:
-    case 6:  s = {{0.92f, 0.91f, 0.88f, 1.0f}, 2.4f, 3}; break;
-    case 7:  s = {{0.86f, 0.85f, 0.82f, 1.0f}, 1.8f, 4}; break;
+    case 6:  s = {{0.92f, 0.91f, 0.88f, 1.0f}, 2.4f, 16}; break; // local
+    case 7:  s = {{0.86f, 0.85f, 0.82f, 1.0f}, 1.8f, 18}; break; // minor
     case 9:
     case 10:
-    case 11: s = {{0.80f, 0.76f, 0.69f, 1.0f}, 1.4f, 5}; break;
-    default: s = {{0.82f, 0.80f, 0.75f, 1.0f}, 1.0f, 6}; break;
+    case 11: s = {{0.80f, 0.76f, 0.69f, 1.0f}, 1.4f, 20}; break; // very small
+    default: s = {{0.82f, 0.80f, 0.75f, 1.0f}, 1.0f, 22}; break;
     }
     if (classNibble == 3) {
         s.widthPx += 0.8f;
-        s.minZoom = std::min(s.minZoom, 2);
+        s.minZoom = std::max(0, s.minZoom - 2);
     }
     return s;
 }

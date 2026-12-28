@@ -62,11 +62,26 @@ GLuint LinkProgram(const char* vsSource, const char* fsSource) {
     return program;
 }
 
-int ZoomBucket(float zoom) {
+float ZoomLevel(float zoom) {
     if (zoom <= 0.0f)
-        return 0;
-    const float v = std::log2(zoom * 8.0f);
-    return static_cast<int>(std::floor(v));
+        return 0.0f;
+    return std::log2(zoom * 8.0f) * 2.0f;
+}
+
+int ZoomBucket(float zoom) {
+    return static_cast<int>(std::floor(ZoomLevel(zoom)));
+}
+
+float LodAlpha(float zoomLevel, int minZoom) {
+    if (minZoom <= 0)
+        return 1.0f;
+    const float d = zoomLevel - static_cast<float>(minZoom);
+    const float fade = 2.0f;
+    if (d <= -fade)
+        return 0.0f;
+    if (d >= 0.0f)
+        return 1.0f;
+    return (d + fade) / fade;
 }
 
 } // namespace
@@ -145,7 +160,7 @@ void MapRenderer::UploadTiles(int zoomBucket) {
         tile.layers.reserve(srcTile.layers.size());
 
         for (const MapLayer& srcLayer : srcTile.layers) {
-            if (zoomBucket < srcLayer.minZoom)
+            if (zoomBucket + 1 < srcLayer.minZoom)
                 continue;
             bool const isFill = srcLayer.kind == LayerKind::Fill;
             if (isFill ? srcLayer.vertices.empty() || srcLayer.indices.empty()
@@ -208,7 +223,8 @@ void MapRenderer::DrawFrame() {
     if (fillProgram_ == 0 || lineProgram_ == 0 || tilesSource_ == nullptr)
         return;
 
-    int const zoomBucket = ZoomBucket(camera_.ZoomLevel());
+    const float zoomLevel = ZoomLevel(camera_.ZoomLevel());
+    int const zoomBucket = static_cast<int>(std::floor(zoomLevel));
     if (zoomBucket != uploadedBucket_)
         UploadTiles(zoomBucket);
 
@@ -226,7 +242,7 @@ void MapRenderer::DrawFrame() {
         for (const GpuLayer& layer : tile.layers) {
             if (layer.vao == 0 || layer.indexCount == 0)
                 continue;
-            if (zoomBucket < layer.minZoom)
+            if (LodAlpha(zoomLevel, layer.minZoom) <= 0.0f)
                 continue;
             if (layer.kind == LayerKind::Fill)
                 fillLayers.push_back(&layer);
@@ -247,7 +263,8 @@ void MapRenderer::DrawFrame() {
     glUseProgram(fillProgram_);
     glUniformMatrix4fv(uFillMvp_, 1, GL_FALSE, mvp.data());
     for (const GpuLayer* layer : fillLayers) {
-        glUniform4f(uFillColor_, layer->color.r, layer->color.g, layer->color.b, layer->color.a);
+        const float a = LodAlpha(zoomLevel, layer->minZoom);
+        glUniform4f(uFillColor_, layer->color.r, layer->color.g, layer->color.b, layer->color.a * a);
         glBindVertexArray(layer->vao);
         glDrawElements(GL_TRIANGLES, layer->indexCount, GL_UNSIGNED_SHORT, nullptr);
     }
@@ -256,6 +273,8 @@ void MapRenderer::DrawFrame() {
     glUniformMatrix4fv(uLineMvp_, 1, GL_FALSE, mvp.data());
     glUniform1f(uLineWorldPerPixel_, worldPerPixel);
     for (const GpuLayer* layer : lineLayers) {
+        const float a = LodAlpha(zoomLevel, layer->minZoom);
+        glUniform1f(uLineAlpha_, a);
         glBindVertexArray(layer->vao);
         glDrawElements(GL_TRIANGLES, layer->indexCount, GL_UNSIGNED_SHORT, nullptr);
     }
@@ -295,9 +314,10 @@ void main() {
     const char* lineFs = R"(#version 300 es
 precision mediump float;
 in vec4 vColor;
+uniform float uAlpha;
 out vec4 outColor;
 void main() {
-    outColor = vColor;
+    outColor = vec4(vColor.rgb, vColor.a * uAlpha);
 }
 )";
 
@@ -311,6 +331,7 @@ void main() {
     uFillColor_ = glGetUniformLocation(fillProgram_, "uColor");
     uLineMvp_ = glGetUniformLocation(lineProgram_, "uMvp");
     uLineWorldPerPixel_ = glGetUniformLocation(lineProgram_, "uWorldPerPixel");
+    uLineAlpha_ = glGetUniformLocation(lineProgram_, "uAlpha");
     return true;
 }
 
@@ -327,6 +348,7 @@ void MapRenderer::DestroyPrograms() {
     uFillColor_ = -1;
     uLineMvp_ = -1;
     uLineWorldPerPixel_ = -1;
+    uLineAlpha_ = -1;
 }
 
 } // namespace core
