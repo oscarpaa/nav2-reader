@@ -10,6 +10,7 @@
 #include <iostream>
 #include <limits>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -418,75 +419,137 @@ TTriangulation TriangulatePolygon(std::vector<MapPoint> points) {
     indices.reserve((n - 2) * 3);
     std::vector<std::size_t> prev(n);
     std::vector<std::size_t> next(n);
+    std::vector<std::uint8_t> reflex(n, 0);
+    int reflexCount = 0;
     for (std::size_t i = 0; i < n; ++i) {
         prev[i] = (i + n - 1) % n;
         next[i] = (i + 1) % n;
     }
+    std::vector<std::size_t> reflexList;
+    reflexList.reserve(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const float c = Cross(points[prev[i]], points[i], points[next[i]]);
+        if (c < -1e-12f) {
+            reflex[i] = 1;
+            ++reflexCount;
+            reflexList.push_back(i);
+        }
+    }
 
-    std::vector<std::size_t> candidates;
-    candidates.reserve(n);
-    for (std::size_t i = 0; i < n; ++i)
-        candidates.push_back(i);
-    std::vector<std::size_t> failures(n, 0);
-    std::size_t remaining = n;
-    std::size_t queuePos = 0;
+    if (reflexCount == 0) {
+        for (std::size_t i = 1; i + 1 < n; ++i) {
+            const float c = Cross(points[0], points[i], points[i + 1]);
+            if (std::abs(c) <= 1e-12f)
+                continue;
+            indices.push_back(0);
+            indices.push_back(static_cast<std::uint16_t>(i));
+            indices.push_back(static_cast<std::uint16_t>(i + 1));
+        }
+        result.points = points;
+        result.indices = std::move(indices);
+        return result;
+    }
 
-    while (remaining > 3 && queuePos < candidates.size()) {
-        std::size_t const v = candidates[queuePos++];
-        if (prev[v] == v)
-            continue;
-        std::size_t const i0 = prev[v];
-        std::size_t const i2 = next[v];
-        MapPoint const& a = points[i0];
-        MapPoint const& b = points[v];
-        MapPoint const& c = points[i2];
+    float polyMinX = points[0].x, polyMaxX = points[0].x;
+    float polyMinY = points[0].y, polyMaxY = points[0].y;
+    for (const MapPoint& p : points) {
+        if (p.x < polyMinX) polyMinX = p.x;
+        if (p.x > polyMaxX) polyMaxX = p.x;
+        if (p.y < polyMinY) polyMinY = p.y;
+        if (p.y > polyMaxY) polyMaxY = p.y;
+    }
+    const int kGrid = (n > 1000) ? 64 : 32;
+    const float gridW = std::max(polyMaxX - polyMinX, 1e-12f);
+    const float gridH = std::max(polyMaxY - polyMinY, 1e-12f);
+    std::vector<std::vector<std::uint32_t>> grid(static_cast<std::size_t>(kGrid * kGrid));
+    auto gridCell = [&](float x, float y) -> int {
+        int gx = static_cast<int>((x - polyMinX) / gridW * kGrid);
+        int gy = static_cast<int>((y - polyMinY) / gridH * kGrid);
+        if (gx < 0) gx = 0;
+        if (gx >= kGrid) gx = kGrid - 1;
+        if (gy < 0) gy = 0;
+        if (gy >= kGrid) gy = kGrid - 1;
+        return gy * kGrid + gx;
+    };
+    auto rebuildGrid = [&]() {
+        for (auto& cell : grid)
+            cell.clear();
+        for (std::size_t u : reflexList) {
+            if (!reflex[u] || prev[u] == u)
+                continue;
+            grid[static_cast<std::size_t>(gridCell(points[u].x, points[u].y))].push_back(static_cast<std::uint32_t>(u));
+        }
+    };
+    rebuildGrid();
 
-        bool ear = Cross(a, b, c) > 1e-12f;
-        if (ear) {
-            float const minX = std::min({a.x, b.x, c.x});
-            float const maxX = std::max({a.x, b.x, c.x});
-            float const minY = std::min({a.y, b.y, c.y});
-            float const maxY = std::max({a.y, b.y, c.y});
-            for (std::size_t u = next[i2]; u != i0; u = next[u]) {
-                MapPoint const& p = points[u];
-                if (p.x < minX || p.x > maxX || p.y < minY || p.y > maxY)
-                    continue;
-                if (PointInTri(p, a, b, c)) {
-                    ear = false;
-                    break;
+    auto isEar = [&](std::size_t i0, std::size_t v, std::size_t i2) -> bool {
+        const MapPoint& a = points[i0];
+        const MapPoint& b = points[v];
+        const MapPoint& c = points[i2];
+        if (Cross(a, b, c) <= 1e-12f)
+            return false;
+        if (reflexCount == 0)
+            return true;
+        const float minX = std::min({a.x, b.x, c.x});
+        const float maxX = std::max({a.x, b.x, c.x});
+        const float minY = std::min({a.y, b.y, c.y});
+        const float maxY = std::max({a.y, b.y, c.y});
+        int gx0 = static_cast<int>((minX - polyMinX) / gridW * kGrid);
+        int gx1 = static_cast<int>((maxX - polyMinX) / gridW * kGrid);
+        int gy0 = static_cast<int>((minY - polyMinY) / gridH * kGrid);
+        int gy1 = static_cast<int>((maxY - polyMinY) / gridH * kGrid);
+        if (gx0 < 0) gx0 = 0;
+        if (gx1 >= kGrid) gx1 = kGrid - 1;
+        if (gy0 < 0) gy0 = 0;
+        if (gy1 >= kGrid) gy1 = kGrid - 1;
+        for (int gy = gy0; gy <= gy1; ++gy) {
+            for (int gx = gx0; gx <= gx1; ++gx) {
+                const auto& cell = grid[static_cast<std::size_t>(gy * kGrid + gx)];
+                for (std::uint32_t u32 : cell) {
+                    const std::size_t u = static_cast<std::size_t>(u32);
+                    if (!reflex[u] || u == i0 || u == v || u == i2)
+                        continue;
+                    if (prev[u] == u)
+                        continue;
+                    const MapPoint& p = points[u];
+                    if (p.x < minX || p.x > maxX || p.y < minY || p.y > maxY)
+                        continue;
+                    if (PointInTri(p, a, b, c))
+                        return false;
                 }
             }
-            if (ear) {
-                auto orient = [](const MapPoint& p, const MapPoint& q, const MapPoint& r) -> int {
-                    const float v = (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
-                    if (v > 1e-9f) return 1;
-                    if (v < -1e-9f) return -1;
-                    return 0;
-                };
-                auto segInter = [&](const MapPoint& p1, const MapPoint& q1, const MapPoint& p2, const MapPoint& q2) -> bool {
-                    const int o1 = orient(p1, q1, p2);
-                    const int o2 = orient(p1, q1, q2);
-                    const int o3 = orient(p2, q2, p1);
-                    const int o4 = orient(p2, q2, q1);
-                    if (o1 != 0 && o2 != 0 && o3 != 0 && o4 != 0)
-                        return (o1 != o2 && o3 != o4);
-                    return false;
-                };
-                std::size_t u = i0;
-                do {
-                    const std::size_t u2 = next[u];
-                    if (u != i0 && u != i2 && u2 != i0 && u2 != i2) {
-                        if (segInter(a, c, points[u], points[u2])) {
-                            ear = false;
-                            break;
-                        }
-                    }
-                    u = u2;
-                } while (u != i0);
-            }
         }
+        return true;
+    };
 
-        if (ear) {
+    auto updateReflex = [&](std::size_t idx) {
+        if (prev[idx] == idx) {
+            if (reflex[idx]) { reflex[idx] = 0; --reflexCount; }
+            return;
+        }
+        const float c = Cross(points[prev[idx]], points[idx], points[next[idx]]);
+        const bool isReflex = c < -1e-12f;
+        if (isReflex && !reflex[idx]) {
+            reflex[idx] = 1;
+            ++reflexCount;
+            reflexList.push_back(idx);
+        } else if (!isReflex && reflex[idx]) {
+            reflex[idx] = 0;
+            --reflexCount;
+        }
+    };
+
+    std::size_t remaining = n;
+    std::size_t v = 0;
+    std::size_t guard = 0;
+    while (remaining > 3 && guard < remaining * 2) {
+        if (prev[v] == v) {
+            v = next[v];
+            continue;
+        }
+        const std::size_t i0 = prev[v];
+        const std::size_t i2 = next[v];
+        if (isEar(i0, v, i2)) {
             indices.push_back(static_cast<std::uint16_t>(i0));
             indices.push_back(static_cast<std::uint16_t>(v));
             indices.push_back(static_cast<std::uint16_t>(i2));
@@ -495,10 +558,43 @@ TTriangulation TriangulatePolygon(std::vector<MapPoint> points) {
             prev[v] = v;
             next[v] = v;
             --remaining;
-            candidates.push_back(i0);
-            candidates.push_back(i2);
-        } else if (++failures[v] <= remaining) {
-            candidates.push_back(v);
+            if (reflex[v]) {
+                reflex[v] = 0;
+                --reflexCount;
+            }
+            updateReflex(i0);
+            updateReflex(i2);
+            if (reflexList.size() > static_cast<std::size_t>(reflexCount) * 2 + 32) {
+                std::size_t w = 0;
+                for (std::size_t r : reflexList) {
+                    if (reflex[r] && prev[r] != r)
+                        reflexList[w++] = r;
+                }
+                reflexList.resize(w);
+                rebuildGrid();
+            }
+            if (reflexCount == 0) {
+                std::size_t u = next[i0];
+                std::size_t w = next[u];
+                while (w != i0) {
+                    const float c = Cross(points[i0], points[u], points[w]);
+                    if (std::abs(c) > 1e-12f) {
+                        indices.push_back(static_cast<std::uint16_t>(i0));
+                        indices.push_back(static_cast<std::uint16_t>(u));
+                        indices.push_back(static_cast<std::uint16_t>(w));
+                    }
+                    u = w;
+                    w = next[u];
+                }
+                result.points = points;
+                result.indices = std::move(indices);
+                return result;
+            }
+            v = i0;
+            guard = 0;
+        } else {
+            v = i2;
+            ++guard;
         }
     }
 
@@ -942,33 +1038,101 @@ void AddPolygonToLayers(std::vector<MapLayer>& layers, const std::vector<MapPoin
         layer->indices.push_back(static_cast<std::uint16_t>(base + idx));
 }
 
-std::map<std::pair<int, int>, std::vector<MapLayer>> BuildFaceLayers(
+struct TriFace {
+    TTriangulation tri;
+    Color color{};
+    int minZoom = 0;
+    int zOrder = 0;
+    int tx0 = 0;
+    int ty0 = 0;
+    int tx1 = 0;
+    int ty1 = 0;
+};
+
+std::unordered_map<std::pair<int, int>, std::vector<MapLayer>, TileCoordHash> BuildFaceLayers(
     const std::vector<MapDecoder::FaceData>& faces) {
     // A polygon is attached to every tile its bounding box reaches. Overlapping
     // copies have the same color and draw order, so viewport clipping resolves
     // them without cutting the outline into pinched, self-intersecting rings.
-    std::map<std::pair<int, int>, std::vector<MapLayer>> layersByTile;
-    for (const MapDecoder::FaceData& face : faces) {
-        if (face.points.size() < 3)
-            continue;
-        float faceMinX = std::numeric_limits<float>::max();
-        float faceMinY = std::numeric_limits<float>::max();
-        float faceMaxX = std::numeric_limits<float>::lowest();
-        float faceMaxY = std::numeric_limits<float>::lowest();
-        for (const MapPoint& p : face.points) {
-            faceMinX = std::min(faceMinX, p.x);
-            faceMinY = std::min(faceMinY, p.y);
-            faceMaxX = std::max(faceMaxX, p.x);
-            faceMaxY = std::max(faceMaxY, p.y);
+    const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
+    const std::size_t threadCount = std::min<std::size_t>(hw, faces.size() == 0 ? 1 : faces.size());
+
+    std::vector<std::vector<TriFace>> perThread(threadCount);
+    std::vector<std::thread> threads;
+    threads.reserve(threadCount);
+
+    auto worker = [&](std::size_t tid, std::size_t begin, std::size_t end) {
+        auto& out = perThread[tid];
+        out.reserve(end > begin ? (end - begin) / 4 : 0);
+        for (std::size_t i = begin; i < end; ++i) {
+            const MapDecoder::FaceData& face = faces[i];
+            if (face.points.size() < 3)
+                continue;
+            float faceMinX = std::numeric_limits<float>::max();
+            float faceMinY = std::numeric_limits<float>::max();
+            float faceMaxX = std::numeric_limits<float>::lowest();
+            float faceMaxY = std::numeric_limits<float>::lowest();
+            for (const MapPoint& p : face.points) {
+                if (p.x < faceMinX) faceMinX = p.x;
+                if (p.y < faceMinY) faceMinY = p.y;
+                if (p.x > faceMaxX) faceMaxX = p.x;
+                if (p.y > faceMaxY) faceMaxY = p.y;
+            }
+            TriFace tf;
+            tf.tri = TriangulatePolygon(face.points);
+            if (tf.tri.indices.empty() || tf.tri.points.empty() || tf.tri.points.size() > 65535)
+                continue;
+            tf.color = FaceColor(face.type);
+            tf.minZoom = FaceMinVisibleLevel(face.type);
+            tf.zOrder = FaceSortOrder(face.type);
+            const TileCoord first = TileForPoint(faceMinX, faceMinY);
+            const TileCoord last = TileForPoint(faceMaxX, faceMaxY);
+            tf.tx0 = first.x; tf.ty0 = first.y; tf.tx1 = last.x; tf.ty1 = last.y;
+            out.push_back(std::move(tf));
         }
-        const TileCoord first = TileForPoint(faceMinX, faceMinY);
-        const TileCoord last = TileForPoint(faceMaxX, faceMaxY);
-        const Color color = FaceColor(face.type);
-        const int minZoom = FaceMinVisibleLevel(face.type);
-        const int zOrder = FaceSortOrder(face.type);
-        for (int ty = first.y; ty <= last.y; ++ty) {
-            for (int tx = first.x; tx <= last.x; ++tx) {
-                AddPolygonToLayers(layersByTile[{tx, ty}], face.points, color, minZoom, zOrder);
+    };
+
+    const std::size_t chunk = (faces.size() + threadCount - 1) / threadCount;
+    for (std::size_t t = 0; t < threadCount; ++t) {
+        const std::size_t begin = t * chunk;
+        const std::size_t end = std::min(faces.size(), begin + chunk);
+        if (begin >= end)
+            break;
+        threads.emplace_back(worker, t, begin, end);
+    }
+    for (std::thread& th : threads)
+        th.join();
+
+    std::unordered_map<std::pair<int, int>, std::vector<MapLayer>, TileCoordHash> layersByTile;
+    for (const auto& vec : perThread) {
+        for (const TriFace& tf : vec) {
+            for (int ty = tf.ty0; ty <= tf.ty1; ++ty) {
+                for (int tx = tf.tx0; tx <= tf.tx1; ++tx) {
+                    std::vector<MapLayer>& layers = layersByTile[{tx, ty}];
+                    MapLayer* layer = nullptr;
+                    for (MapLayer& l : layers) {
+                        if (l.kind == LayerKind::Fill && l.minZoom == tf.minZoom && l.zOrder == tf.zOrder
+                            && l.color.r == tf.color.r && l.color.g == tf.color.g && l.color.b == tf.color.b && l.color.a == tf.color.a
+                            && l.vertices.size() + tf.tri.points.size() <= 65535) {
+                            layer = &l;
+                            break;
+                        }
+                    }
+                    if (layer == nullptr) {
+                        MapLayer l;
+                        l.kind = LayerKind::Fill;
+                        l.color = tf.color;
+                        l.minZoom = tf.minZoom;
+                        l.zOrder = tf.zOrder;
+                        layers.push_back(std::move(l));
+                        layer = &layers.back();
+                    }
+                    const auto base = static_cast<std::uint16_t>(layer->vertices.size());
+                    layer->vertices.insert(layer->vertices.end(), tf.tri.points.begin(), tf.tri.points.end());
+                    layer->indices.reserve(layer->indices.size() + tf.tri.indices.size());
+                    for (std::uint16_t idx : tf.tri.indices)
+                        layer->indices.push_back(static_cast<std::uint16_t>(base + idx));
+                }
             }
         }
     }
@@ -1200,6 +1364,7 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
             std::cerr << "Decoded faces: " << faces.size() << std::endl;
         }
         faceLayers_ = BuildFaceLayers(faces);
+        std::cerr << "Built face layers" << std::endl;
         std::vector<MapDecoder::FaceData>().swap(faces);
     }
 
@@ -1259,9 +1424,7 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
             if (nodeLoaded)
                 std::cerr << "Loaded real node quad info" << std::endl;
 
-            nav2::TBytes fbytes = loadBuf("faces.dat");
-            if (!fbytes.empty() && geom.Nodes().LoadFaceQuadInfoFromBuffer(fbytes, 0))
-                std::cerr << "Loaded real face quad info from faces.dat" << std::endl;
+            // Face quad info is not required for map rendering.
         }
 
         segments.reserve(200000);
@@ -1441,7 +1604,7 @@ void MapDecoder::BuildTiles(std::vector<MapDecoder::SegmentData> segments,
     std::vector<TRoadChain>().swap(chains);
 
     if (takeFaceLayers) {
-        std::map<std::pair<int, int>, std::vector<MapLayer>>().swap(faceLayers_);
+        std::unordered_map<std::pair<int, int>, std::vector<MapLayer>, TileCoordHash>().swap(faceLayers_);
     }
 
     std::size_t nonEmptyTiles = 0;

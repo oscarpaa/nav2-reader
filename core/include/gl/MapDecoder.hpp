@@ -5,6 +5,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -58,6 +59,13 @@ struct MapTile {
     std::vector<MapLayer> layers;
 };
 
+struct TileCoordHash {
+    std::size_t operator()(const std::pair<int, int>& k) const noexcept {
+        return (static_cast<std::size_t>(static_cast<std::uint32_t>(k.first)) * 73856093u)
+             ^ (static_cast<std::size_t>(static_cast<std::uint32_t>(k.second)) * 19349663u);
+    }
+};
+
 class MapDecoder {
 public:
     struct SegmentData {
@@ -94,7 +102,7 @@ private:
 
     mutable std::mutex mutex_;
     std::vector<MapTile> tiles_;
-    std::map<std::pair<int, int>, std::vector<MapLayer>> faceLayers_;
+    std::unordered_map<std::pair<int, int>, std::vector<MapLayer>, TileCoordHash> faceLayers_;
     float minX_ = 0.0f;
     float minY_ = 0.0f;
     float maxX_ = 0.0f;
