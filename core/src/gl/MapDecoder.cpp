@@ -981,26 +981,28 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
         // Try to load real quad info blocks (CData+0x356c/0x35e4) from map files.
         {
             std::error_code qec;
-            for (const auto& name : {"cnode.dat", "cline.dat"}) {
+            auto loadBuf = [&](const char* name) -> nav2::TBytes {
                 auto qp = dir / name;
-                if (!std::filesystem::exists(qp, qec)) continue;
+                if (!std::filesystem::exists(qp, qec)) return {};
                 std::ifstream qf(qp, std::ios::binary);
-                if (!qf) continue;
-                nav2::TBytes qbytes((std::istreambuf_iterator<char>(qf)), std::istreambuf_iterator<char>());
-                if (geom.Nodes().LoadNodeQuadInfoFromBuffer(qbytes)) {
-                    std::cerr << "Loaded real node quad info from " << name << std::endl;
-                    break;
-                }
-            }
-            auto fp = dir / "faces.dat";
-            if (std::filesystem::exists(fp, qec)) {
-                std::ifstream ff(fp, std::ios::binary);
-                if (ff) {
-                    nav2::TBytes fbytes((std::istreambuf_iterator<char>(ff)), std::istreambuf_iterator<char>());
-                    if (geom.Nodes().LoadFaceQuadInfoFromBuffer(fbytes, 0))
-                        std::cerr << "Loaded real face quad info from faces.dat" << std::endl;
-                }
-            }
+                if (!qf) return {};
+                return nav2::TBytes((std::istreambuf_iterator<char>(qf)), std::istreambuf_iterator<char>());
+            };
+            nav2::TBytes cnodeBytes = loadBuf("cnode.dat");
+            nav2::TBytes clineBytes = loadBuf("cline.dat");
+            bool nodeLoaded = false;
+            if (!clineBytes.empty() && !cnodeBytes.empty())
+                nodeLoaded = geom.Nodes().LoadNodeQuadInfoFromBuffer(clineBytes, cnodeBytes);
+            if (!nodeLoaded && !cnodeBytes.empty())
+                nodeLoaded = geom.Nodes().LoadNodeQuadInfoFromBuffer(cnodeBytes, cnodeBytes);
+            if (!nodeLoaded && !clineBytes.empty())
+                nodeLoaded = geom.Nodes().LoadNodeQuadInfoFromBuffer(clineBytes, clineBytes);
+            if (nodeLoaded)
+                std::cerr << "Loaded real node quad info" << std::endl;
+
+            nav2::TBytes fbytes = loadBuf("faces.dat");
+            if (!fbytes.empty() && geom.Nodes().LoadFaceQuadInfoFromBuffer(fbytes, 0))
+                std::cerr << "Loaded real face quad info from faces.dat" << std::endl;
         }
 
         segments.reserve(200000);

@@ -72,7 +72,7 @@ public:
     static TQuadInfo ParseQuadInfo(TBytes const& data, std::size_t offset);
     void LoadNodeQuadInfo(TBytes const& data, std::size_t offset, std::uint32_t baseBit);
     void LoadFaceQuadInfo(TBytes const& data, std::size_t offset, std::uint32_t baseBit);
-    bool LoadNodeQuadInfoFromBuffer(TBytes const& buf);
+    bool LoadNodeQuadInfoFromBuffer(TBytes const& infoBuf, TBytes const& dataBuf);
     bool LoadFaceQuadInfoFromBuffer(TBytes const& buf, std::uint32_t expectedLevel0Count);
 
 private:

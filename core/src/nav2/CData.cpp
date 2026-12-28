@@ -124,8 +124,8 @@ void CData::LocateDescriptorTable()
     valid_ = true;
 
     // Load real node quad info block (CData+0x356c) from available buffers.
-    if (!LoadNodeQuadInfoFromBuffer(meta_))
-        LoadNodeQuadInfoFromBuffer(cnode_);
+    if (!LoadNodeQuadInfoFromBuffer(meta_, cnode_))
+        LoadNodeQuadInfoFromBuffer(cnode_, cnode_);
 }
 
 CData::TPageDescriptor CData::Descriptor(std::uint32_t page) const
@@ -242,13 +242,13 @@ void CData::LoadFaceQuadInfo(TBytes const& data, std::size_t offset, std::uint32
     faceQuadBaseBit_ = baseBit;
 }
 
-bool CData::LoadNodeQuadInfoFromBuffer(TBytes const& buf)
+bool CData::LoadNodeQuadInfoFromBuffer(TBytes const& infoBuf, TBytes const& dataBuf)
 {
     if (pageCount_ == 0)
         return false;
-    const std::size_t scanLimit = std::min<std::size_t>(buf.size(), 4u * 1024u * 1024u);
+    const std::size_t scanLimit = infoBuf.size();
     for (std::size_t off = 0; off + 0x78 <= scanLimit; off += 4) {
-        TQuadInfo q = ParseQuadInfo(buf, off);
+        TQuadInfo q = ParseQuadInfo(infoBuf, off);
         if (q.bitsPerRecord < 16 || q.bitsPerRecord > 200)
             continue;
         if (q.rectLeft >= q.rectRight || q.rectTop == q.rectBottom)
@@ -256,47 +256,48 @@ bool CData::LoadNodeQuadInfoFromBuffer(TBytes const& buf)
         bool hasLevels = false;
         for (int i = 0; i < 6; ++i) {
             if (q.levelCount[i] != 0) { hasLevels = true; break; }
-            if (q.levelCount[i] > nodeCount_)
-                { hasLevels = false; break; }
         }
         if (!hasLevels)
             continue;
         bool badLevels = false;
         for (int i = 0; i < 6; ++i) {
             if (q.levelCount[i] > nodeCount_) { badLevels = true; break; }
-            if (q.levelStart[i] > static_cast<std::uint32_t>(buf.size() * 8)) { badLevels = true; break; }
         }
         if (badLevels)
             continue;
 
-        // The quad record stream follows the 0x74-byte info block in the file.
+        // Base bit is the file position after the 0x74-byte info block.
         std::uint32_t const baseBit = static_cast<std::uint32_t>(off + 0x74);
-        if (baseBit >= buf.size())
+        if (baseBit >= dataBuf.size())
             continue;
 
         // Try levels as the original does (level varies). Accept if any yields valid quads.
         bool ok = false;
         int foundLevel = 0;
-        for (int level = 0; level < 6 && !ok; ++level) {
-            if (q.levelCount[level] == 0)
-                continue;
-            CQuadTree t;
-            if (t.Construct(&q, &buf, baseBit, level, 4) != 0)
-                continue;
-            t.FindStart(q.rectLeft, q.rectTop, q.rectRight, q.rectBottom);
-            TQuadRecord rec;
-            int good = 0;
-            for (int i = 0; i < 8 && t.FindNext(rec, 0); ++i) {
-                if (rec.nodeCount == 0)
+        int foundBitCount = 4;
+        for (int bitCountTry : {4, 0}) {
+            for (int level = 0; level < 6 && !ok; ++level) {
+                if (q.levelCount[level] == 0)
                     continue;
-                std::uint64_t const endNode = static_cast<std::uint64_t>(rec.nodeStart) + rec.nodeCount;
-                if (endNode > nodeCount_ + 4096u)
+                CQuadTree t;
+                if (t.Construct(&q, &dataBuf, baseBit, level, bitCountTry) != 0)
                     continue;
-                ++good;
-            }
-            if (good > 0) {
-                ok = true;
-                foundLevel = level;
+                t.FindStart(q.rectLeft, q.rectTop, q.rectRight, q.rectBottom);
+                TQuadRecord rec;
+                int good = 0;
+                for (int i = 0; i < 8 && t.FindNext(rec, 0); ++i) {
+                    if (rec.nodeCount == 0)
+                        continue;
+                    std::uint64_t const endNode = static_cast<std::uint64_t>(rec.nodeStart) + rec.nodeCount;
+                    if (endNode > nodeCount_ + 4096u)
+                        continue;
+                    ++good;
+                }
+                if (good > 0) {
+                    ok = true;
+                    foundLevel = level;
+                    foundBitCount = bitCountTry;
+                }
             }
         }
         if (!ok)
@@ -305,7 +306,7 @@ bool CData::LoadNodeQuadInfoFromBuffer(TBytes const& buf)
         nodeQuadInfo_ = q;
         nodeQuadBaseBit_ = baseBit;
         nodeQuadLevel_ = foundLevel;
-        nodeQuadBitCount_ = 4;
+        nodeQuadBitCount_ = foundBitCount;
         return true;
     }
     return false;
