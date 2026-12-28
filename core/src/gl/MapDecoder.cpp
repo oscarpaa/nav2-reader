@@ -982,12 +982,20 @@ struct FaceData {
 
 struct SegmentCacheHeader {
     char magic[8];
-    std::uint32_t version;
     std::uint32_t count;
     float minX;
     float minY;
     float maxX;
     float maxY;
+};
+
+struct TileCacheHeader {
+    char magic[8];
+    float minX;
+    float minY;
+    float maxX;
+    float maxY;
+    std::uint32_t tileCount;
 };
 
 bool LoadSegmentCache(const std::filesystem::path& cachePath, std::vector<MapDecoder::SegmentData>& segments,
@@ -998,7 +1006,7 @@ bool LoadSegmentCache(const std::filesystem::path& cachePath, std::vector<MapDec
         return false;
     SegmentCacheHeader h{};
     in.read(reinterpret_cast<char*>(&h), sizeof(h));
-    if (!in || std::memcmp(h.magic, "N2SEGS10", 7) != 0 || h.version != 10)
+    if (!in || std::memcmp(h.magic, "N2SEGS1\0", 8) != 0)
         return false;
     segments.resize(h.count);
     in.read(reinterpret_cast<char*>(segments.data()), static_cast<std::streamsize>(static_cast<std::size_t>(h.count) * sizeof(MapDecoder::SegmentData)));
@@ -1015,12 +1023,115 @@ void SaveSegmentCache(const std::filesystem::path& cachePath, const std::vector<
     if (!out)
         return;
     SegmentCacheHeader h{};
-    std::memcpy(h.magic, "N2SEGS10", 7);
-    h.version = 10;
+    std::memcpy(h.magic, "N2SEGS1\0", 8);
     h.count = static_cast<std::uint32_t>(segments.size());
     h.minX = minX; h.minY = minY; h.maxX = maxX; h.maxY = maxY;
     out.write(reinterpret_cast<const char*>(&h), sizeof(h));
     out.write(reinterpret_cast<const char*>(segments.data()), static_cast<std::streamsize>(segments.size() * sizeof(MapDecoder::SegmentData)));
+}
+
+bool LoadTileCache(const std::filesystem::path& cachePath, std::vector<MapTile>& tiles,
+                   float& minX, float& minY, float& maxX, float& maxY)
+{
+    std::ifstream in(cachePath, std::ios::binary);
+    if (!in)
+        return false;
+    TileCacheHeader h{};
+    in.read(reinterpret_cast<char*>(&h), sizeof(h));
+    if (!in || std::memcmp(h.magic, "N2TILES1", 8) != 0)
+        return false;
+    tiles.clear();
+    tiles.resize(h.tileCount);
+    for (std::uint32_t i = 0; i < h.tileCount; ++i) {
+        MapTile& t = tiles[i];
+        std::uint32_t layerCount = 0;
+        in.read(reinterpret_cast<char*>(&t.minX), sizeof(float));
+        in.read(reinterpret_cast<char*>(&t.minY), sizeof(float));
+        in.read(reinterpret_cast<char*>(&t.maxX), sizeof(float));
+        in.read(reinterpret_cast<char*>(&t.maxY), sizeof(float));
+        in.read(reinterpret_cast<char*>(&layerCount), sizeof(layerCount));
+        if (!in)
+            return false;
+        t.layers.resize(layerCount);
+        for (std::uint32_t li = 0; li < layerCount; ++li) {
+            MapLayer& l = t.layers[li];
+            std::uint32_t vCount = 0;
+            std::uint32_t lvCount = 0;
+            std::uint32_t iCount = 0;
+            std::uint8_t kind = 0;
+            in.read(reinterpret_cast<char*>(&kind), sizeof(kind));
+            in.read(reinterpret_cast<char*>(&l.color.r), sizeof(float));
+            in.read(reinterpret_cast<char*>(&l.color.g), sizeof(float));
+            in.read(reinterpret_cast<char*>(&l.color.b), sizeof(float));
+            in.read(reinterpret_cast<char*>(&l.color.a), sizeof(float));
+            in.read(reinterpret_cast<char*>(&l.widthPx), sizeof(float));
+            in.read(reinterpret_cast<char*>(&l.minZoom), sizeof(int));
+            in.read(reinterpret_cast<char*>(&l.zOrder), sizeof(int));
+            in.read(reinterpret_cast<char*>(&vCount), sizeof(vCount));
+            in.read(reinterpret_cast<char*>(&lvCount), sizeof(lvCount));
+            in.read(reinterpret_cast<char*>(&iCount), sizeof(iCount));
+            if (!in)
+                return false;
+            l.kind = static_cast<LayerKind>(kind);
+            l.vertices.resize(vCount);
+            l.lineVertices.resize(lvCount);
+            l.indices.resize(iCount);
+            if (vCount > 0)
+                in.read(reinterpret_cast<char*>(l.vertices.data()), static_cast<std::streamsize>(vCount * sizeof(MapPoint)));
+            if (lvCount > 0)
+                in.read(reinterpret_cast<char*>(l.lineVertices.data()), static_cast<std::streamsize>(lvCount * sizeof(TLineVertex)));
+            if (iCount > 0)
+                in.read(reinterpret_cast<char*>(l.indices.data()), static_cast<std::streamsize>(iCount * sizeof(std::uint16_t)));
+            if (!in)
+                return false;
+        }
+    }
+    minX = h.minX; minY = h.minY; maxX = h.maxX; maxY = h.maxY;
+    return true;
+}
+
+void SaveTileCache(const std::filesystem::path& cachePath, const std::vector<MapTile>& tiles,
+                   float minX, float minY, float maxX, float maxY)
+{
+    std::ofstream out(cachePath, std::ios::binary | std::ios::trunc);
+    if (!out)
+        return;
+    TileCacheHeader h{};
+    std::memcpy(h.magic, "N2TILES1", 8);
+    h.minX = minX; h.minY = minY; h.maxX = maxX; h.maxY = maxY;
+    h.tileCount = static_cast<std::uint32_t>(tiles.size());
+    out.write(reinterpret_cast<const char*>(&h), sizeof(h));
+    for (const MapTile& t : tiles) {
+        const std::uint32_t layerCount = static_cast<std::uint32_t>(t.layers.size());
+        out.write(reinterpret_cast<const char*>(&t.minX), sizeof(float));
+        out.write(reinterpret_cast<const char*>(&t.minY), sizeof(float));
+        out.write(reinterpret_cast<const char*>(&t.maxX), sizeof(float));
+        out.write(reinterpret_cast<const char*>(&t.maxY), sizeof(float));
+        out.write(reinterpret_cast<const char*>(&layerCount), sizeof(layerCount));
+        for (const MapLayer& l : t.layers) {
+            const std::uint8_t kind = static_cast<std::uint8_t>(l.kind);
+            const std::uint32_t vCount = static_cast<std::uint32_t>(l.vertices.size());
+            const std::uint32_t lvCount = static_cast<std::uint32_t>(l.lineVertices.size());
+            const std::uint32_t iCount = static_cast<std::uint32_t>(l.indices.size());
+            out.write(reinterpret_cast<const char*>(&kind), sizeof(kind));
+            out.write(reinterpret_cast<const char*>(&l.color.r), sizeof(float));
+            out.write(reinterpret_cast<const char*>(&l.color.g), sizeof(float));
+            out.write(reinterpret_cast<const char*>(&l.color.b), sizeof(float));
+            out.write(reinterpret_cast<const char*>(&l.color.a), sizeof(float));
+            out.write(reinterpret_cast<const char*>(&l.widthPx), sizeof(float));
+            out.write(reinterpret_cast<const char*>(&l.minZoom), sizeof(int));
+            out.write(reinterpret_cast<const char*>(&l.zOrder), sizeof(int));
+            out.write(reinterpret_cast<const char*>(&vCount), sizeof(vCount));
+            out.write(reinterpret_cast<const char*>(&lvCount), sizeof(lvCount));
+            out.write(reinterpret_cast<const char*>(&iCount), sizeof(iCount));
+            if (vCount > 0)
+                out.write(reinterpret_cast<const char*>(l.vertices.data()), static_cast<std::streamsize>(vCount * sizeof(MapPoint)));
+            if (lvCount > 0)
+                out.write(reinterpret_cast<const char*>(l.lineVertices.data()), static_cast<std::streamsize>(lvCount * sizeof(TLineVertex)));
+            if (iCount > 0)
+                out.write(reinterpret_cast<const char*>(l.indices.data()), static_cast<std::streamsize>(iCount * sizeof(std::uint16_t)));
+        }
+    }
 }
 
 } // namespace
@@ -1037,6 +1148,22 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
     if (dir.empty() || !std::filesystem::exists(dir)) {
         std::cerr << "Map directory not found: " << dir << std::endl;
         return false;
+    }
+
+    const std::filesystem::path tileCachePath = dir / ".nav2_tiles_cache.bin";
+    {
+        std::vector<MapTile> cachedTiles;
+        float cMinX = 0, cMinY = 0, cMaxX = 0, cMaxY = 0;
+        if (LoadTileCache(tileCachePath, cachedTiles, cMinX, cMinY, cMaxX, cMaxY)) {
+            minX_ = cMinX; minY_ = cMinY; maxX_ = cMaxX; maxY_ = cMaxY;
+            std::cerr << "Loaded tile cache: " << tileCachePath << " (" << cachedTiles.size() << " tiles)" << std::endl;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                tiles_ = std::move(cachedTiles);
+                dirty_.store(true);
+            }
+            return true;
+        }
     }
 
     std::vector<MapDecoder::FaceData> faces;
@@ -1230,6 +1357,11 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
     }
 
     BuildTiles(std::move(segments), true);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        SaveTileCache(tileCachePath, tiles_, minX_, minY_, maxX_, maxY_);
+        std::cerr << "Saved tile cache: " << tileCachePath << " (" << tiles_.size() << " tiles)" << std::endl;
+    }
     return true;
 }
 
