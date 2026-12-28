@@ -122,6 +122,10 @@ void CData::LocateDescriptorTable()
     shift_ = bestShift;
     mask_ = (1u << bestShift) - 1;
     valid_ = true;
+
+    // Load real node quad info block (CData+0x356c) from available buffers.
+    if (!LoadNodeQuadInfoFromBuffer(meta_))
+        LoadNodeQuadInfoFromBuffer(cnode_);
 }
 
 CData::TPageDescriptor CData::Descriptor(std::uint32_t page) const
@@ -188,6 +192,153 @@ bool CData::GetNode(std::uint32_t nodeId, TNodeRec& out) const
     out.field0c = fields[2];
     out.field10 = fields[3];
     out.field14 = fields[4];
+    return true;
+}
+
+TQuadInfo CData::ParseQuadInfo(TBytes const& data, std::size_t offset)
+{
+    TQuadInfo q{};
+    if (offset + 0x74 > data.size())
+        return q;
+    auto u32 = [&](std::size_t o) -> std::uint32_t {
+        return LoadU32(data, offset + o);
+    };
+    auto i32 = [&](std::size_t o) -> std::int32_t {
+        return static_cast<std::int32_t>(LoadU32(data, offset + o));
+    };
+    q.field00 = u32(0x00);
+    for (int i = 0; i < 6; ++i)
+        q.levelStart[i] = u32(0x04 + static_cast<std::size_t>(i) * 4);
+    for (int i = 0; i < 6; ++i)
+        q.levelCount[i] = u32(0x1c + static_cast<std::size_t>(i) * 4);
+    q.field34 = u32(0x34);
+    q.rectLeft = i32(0x38);
+    q.rectTop = i32(0x3c);
+    q.rectRight = i32(0x40);
+    q.rectBottom = i32(0x44);
+    q.baseNodeCount = u32(0x48);
+    q.baseSortPos = u32(0x4c);
+    q.manyBitsB0 = u32(0x50);
+    q.manyBitsB1 = u32(0x54);
+    q.manyBitsA0 = u32(0x58);
+    q.manyBitsA1 = u32(0x5c);
+    q.bitsPerRecord = u32(0x60);
+    q.field64 = u32(0x64);
+    q.field68 = u32(0x68);
+    q.field6c = u32(0x6c);
+    q.field70 = u32(0x70);
+    return q;
+}
+
+void CData::LoadNodeQuadInfo(TBytes const& data, std::size_t offset, std::uint32_t baseBit)
+{
+    nodeQuadInfo_ = ParseQuadInfo(data, offset);
+    nodeQuadBaseBit_ = baseBit;
+}
+
+void CData::LoadFaceQuadInfo(TBytes const& data, std::size_t offset, std::uint32_t baseBit)
+{
+    faceQuadInfo_ = ParseQuadInfo(data, offset);
+    faceQuadBaseBit_ = baseBit;
+}
+
+bool CData::LoadNodeQuadInfoFromBuffer(TBytes const& buf)
+{
+    if (pageCount_ == 0)
+        return false;
+    const std::size_t scanLimit = std::min<std::size_t>(buf.size(), 4u * 1024u * 1024u);
+    for (std::size_t off = 0; off + 0x78 <= scanLimit; off += 4) {
+        TQuadInfo q = ParseQuadInfo(buf, off);
+        if (q.bitsPerRecord < 16 || q.bitsPerRecord > 200)
+            continue;
+        if (q.rectLeft >= q.rectRight || q.rectTop == q.rectBottom)
+            continue;
+        bool hasLevels = false;
+        for (int i = 0; i < 6; ++i) {
+            if (q.levelCount[i] != 0) { hasLevels = true; break; }
+            if (q.levelCount[i] > nodeCount_)
+                { hasLevels = false; break; }
+        }
+        if (!hasLevels)
+            continue;
+        bool badLevels = false;
+        for (int i = 0; i < 6; ++i) {
+            if (q.levelCount[i] > nodeCount_) { badLevels = true; break; }
+            if (q.levelStart[i] > static_cast<std::uint32_t>(buf.size() * 8)) { badLevels = true; break; }
+        }
+        if (badLevels)
+            continue;
+
+        // The quad record stream follows the 0x74-byte info block in the file.
+        std::uint32_t const baseBit = static_cast<std::uint32_t>(off + 0x74);
+        if (baseBit >= buf.size())
+            continue;
+
+        // Try levels as the original does (level varies). Accept if any yields valid quads.
+        bool ok = false;
+        int foundLevel = 0;
+        for (int level = 0; level < 6 && !ok; ++level) {
+            if (q.levelCount[level] == 0)
+                continue;
+            CQuadTree t;
+            if (t.Construct(&q, &buf, baseBit, level, 4) != 0)
+                continue;
+            t.FindStart(q.rectLeft, q.rectTop, q.rectRight, q.rectBottom);
+            TQuadRecord rec;
+            int good = 0;
+            for (int i = 0; i < 8 && t.FindNext(rec, 0); ++i) {
+                if (rec.nodeCount == 0)
+                    continue;
+                std::uint64_t const endNode = static_cast<std::uint64_t>(rec.nodeStart) + rec.nodeCount;
+                if (endNode > nodeCount_ + 4096u)
+                    continue;
+                ++good;
+            }
+            if (good > 0) {
+                ok = true;
+                foundLevel = level;
+            }
+        }
+        if (!ok)
+            continue;
+
+        nodeQuadInfo_ = q;
+        nodeQuadBaseBit_ = baseBit;
+        nodeQuadLevel_ = foundLevel;
+        nodeQuadBitCount_ = 4;
+        return true;
+    }
+    return false;
+}
+
+bool CData::LoadFaceQuadInfoFromBuffer(TBytes const& buf, std::uint32_t /*expectedLevel0Count*/)
+{
+    // ReadFaceInfo reads the 0x74-byte face quad info at offset 0 of the faces stream.
+    if (buf.size() < 0x78)
+        return false;
+    TQuadInfo q = ParseQuadInfo(buf, 0);
+    if (q.bitsPerRecord < 16 || q.bitsPerRecord > 400)
+        return false;
+    if (q.rectLeft >= q.rectRight)
+        return false;
+    bool hasLevels = false;
+    for (int i = 0; i < 6; ++i) {
+        if (q.levelCount[i] != 0)
+            hasLevels = true;
+    }
+    if (!hasLevels)
+        return false;
+
+    std::uint32_t const baseBit = 0x74; // byte position after the 0x74-byte info block
+    CQuadTree t;
+    if (t.Construct(&q, &buf, baseBit, 0, 0) != 0)
+        return false;
+    t.FindStart(q.rectLeft, q.rectTop, q.rectRight, q.rectBottom);
+    TQuadRecord rec;
+    if (!t.FindNext(rec, 1))
+        return false;
+    faceQuadInfo_ = q;
+    faceQuadBaseBit_ = baseBit;
     return true;
 }
 

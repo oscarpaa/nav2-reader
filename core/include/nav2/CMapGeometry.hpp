@@ -40,6 +40,7 @@ public:
     bool Valid() const { return data_.Valid() && lines_.Valid(); }
     std::size_t NodeCount() const { return data_.NodeCount(); }
     CData const& Nodes() const { return data_; }
+    CData& Nodes() { return data_; }
     CLineFile const& Lines() const { return lines_; }
 
     /// Decodes the geographic position of one node.

@@ -26,6 +26,8 @@ add_library(core
         src/nav2/CMetFile.cpp
         src/nav2/CMetaFile.cpp
         src/nav2/CNameFile.cpp
+        src/nav2/CQuadTree.cpp
+        src/nav2/CAreaResolver.cpp
         src/nav2/COsalText.cpp
         src/nav2/COverviewFile.cpp
         src/nav2/CPhonemeFile.cpp

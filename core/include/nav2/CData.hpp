@@ -9,6 +9,7 @@
 #include <cstdint>
 
 #include "nav2/TBytes.hpp"
+#include "nav2/CQuadTree.hpp"
 
 namespace nav2 {
 
@@ -60,11 +61,31 @@ public:
 
     TPageDescriptor Descriptor(std::uint32_t page) const;
 
+    TQuadInfo const& NodeQuadInfo() const { return nodeQuadInfo_; }
+    TQuadInfo const& FaceQuadInfo() const { return faceQuadInfo_; }
+    std::uint32_t NodeQuadBaseBit() const { return nodeQuadBaseBit_; }
+    std::uint32_t FaceQuadBaseBit() const { return faceQuadBaseBit_; }
+    int NodeQuadLevel() const { return nodeQuadLevel_; }
+    int NodeQuadBitCount() const { return nodeQuadBitCount_; }
+    TBytes const& CNodeData() const { return cnode_; }
+
+    static TQuadInfo ParseQuadInfo(TBytes const& data, std::size_t offset);
+    void LoadNodeQuadInfo(TBytes const& data, std::size_t offset, std::uint32_t baseBit);
+    void LoadFaceQuadInfo(TBytes const& data, std::size_t offset, std::uint32_t baseBit);
+    bool LoadNodeQuadInfoFromBuffer(TBytes const& buf);
+    bool LoadFaceQuadInfoFromBuffer(TBytes const& buf, std::uint32_t expectedLevel0Count);
+
 private:
     void LocateDescriptorTable();
 
     TBytes meta_;
     TBytes cnode_;
+    TQuadInfo nodeQuadInfo_{};      // CData+0x356c (0x74 bytes)
+    TQuadInfo faceQuadInfo_{};      // CData+0x35e4 (0x74 bytes)
+    std::uint32_t nodeQuadBaseBit_ = 0;
+    std::uint32_t faceQuadBaseBit_ = 0;
+    int nodeQuadLevel_ = 0;
+    int nodeQuadBitCount_ = 4;
     bool valid_ = false;
     std::size_t descriptorOffset_ = 0;
     std::uint32_t pageCount_ = 0;

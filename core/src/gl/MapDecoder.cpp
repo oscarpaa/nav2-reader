@@ -10,6 +10,7 @@
 #include <iostream>
 #include <limits>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "nav2/CDRM.hpp"
@@ -20,6 +21,8 @@
 #include "nav2/CRSA.hpp"
 #include "nav2/TBytes.hpp"
 #include "nav2/CMapInfo.hpp"
+#include "nav2/CQuadTree.hpp"
+#include "nav2/CAreaResolver.hpp"
 
 namespace core {
 namespace {
@@ -568,50 +571,172 @@ bool SameRoadStyle(const TRoadStyle& a, const TRoadStyle& b) {
 struct TRoadChain {
     std::vector<MapPoint> points;
     TRoadStyle style;
+    std::uint32_t styleKey = 0;
+    std::uint32_t headNode = 0;
+    std::uint32_t tailNode = 0;
 };
 
-/// Groups consecutive segments that share endpoints into single polylines.
-/// A new chain starts at every segment that does not continue the previous
-/// one (different node or different road style).
+struct ChainKey {
+    std::uint32_t node = 0;
+    std::uint32_t style = 0;
+    bool operator==(ChainKey const& other) const {
+        return node == other.node && style == other.style;
+    }
+};
+
+struct ChainKeyHash {
+    std::size_t operator()(ChainKey const& k) const noexcept {
+        return static_cast<std::size_t>(k.node) * 131542391u ^ static_cast<std::size_t>(k.style);
+    }
+};
+
+std::uint32_t ChainStyleKey(std::uint8_t roadClass, std::uint8_t classNibble) {
+    return (static_cast<std::uint32_t>(roadClass) << 8) | classNibble;
+}
+
+/// Groups segments that share endpoints and the same road style into
+/// polylines. Chains are joined across cache order by matching node
+/// endpoints so the rendered ribbon is continuous at junctions.
 std::vector<TRoadChain> BuildRoadChains(const std::vector<MapDecoder::SegmentData>& segments) {
     std::vector<TRoadChain> chains;
-    TRoadChain current;
-    bool havePendingNode = false;
-    bool havePrevPoint = false;
-    MapPoint prevPoint{};
-    std::uint32_t pendingNode = 0;
+    std::unordered_map<ChainKey, std::size_t, ChainKeyHash> tailMap;
+    std::unordered_map<ChainKey, std::size_t, ChainKeyHash> headMap;
+
+    auto eraseTail = [&](std::size_t idx) {
+        ChainKey k{chains[idx].tailNode, chains[idx].styleKey};
+        auto it = tailMap.find(k);
+        if (it != tailMap.end() && it->second == idx)
+            tailMap.erase(it);
+    };
+    auto eraseHead = [&](std::size_t idx) {
+        ChainKey k{chains[idx].headNode, chains[idx].styleKey};
+        auto it = headMap.find(k);
+        if (it != headMap.end() && it->second == idx)
+            headMap.erase(it);
+    };
+
     for (const MapDecoder::SegmentData& seg : segments) {
-        bool continueChain = false;
-        if (havePendingNode && seg.fromNode == pendingNode) {
-            continueChain = true;
-        } else if (havePrevPoint && SamePoint(prevPoint, MapPoint{seg.x0, seg.y0})) {
-            continueChain = true;
+        const std::uint32_t styleKey = ChainStyleKey(seg.roadClass, seg.classNibble);
+        const TRoadStyle style = RoadStyle(seg.roadClass, seg.classNibble);
+        const MapPoint pFrom{seg.x0, seg.y0};
+        const MapPoint pTo{seg.x1, seg.y1};
+
+        auto tailIt = tailMap.find({seg.fromNode, styleKey});
+        auto headIt = headMap.find({seg.toNode, styleKey});
+        auto tailRevIt = tailMap.find({seg.toNode, styleKey});
+        auto headRevIt = headMap.find({seg.fromNode, styleKey});
+
+        if (tailIt != tailMap.end()) {
+            const std::size_t idx = tailIt->second;
+            eraseTail(idx);
+            chains[idx].points.push_back(pTo);
+            chains[idx].tailNode = seg.toNode;
+            // If the new tail meets another chain head, merge.
+            auto mergeIt = headMap.find({seg.toNode, styleKey});
+            if (mergeIt != headMap.end() && mergeIt->second != idx) {
+                const std::size_t other = mergeIt->second;
+                // append other chain (skipping duplicate join point)
+                if (!chains[other].points.empty()) {
+                    for (std::size_t i = 1; i < chains[other].points.size(); ++i)
+                        chains[idx].points.push_back(chains[other].points[i]);
+                }
+                eraseHead(other);
+                eraseTail(other); // in case also registered
+                chains[idx].tailNode = chains[other].tailNode;
+                chains[other].points.clear();
+            }
+            tailMap[{chains[idx].tailNode, styleKey}] = idx;
+            continue;
         }
-        if (!continueChain) {
-            if (!current.points.empty())
-                chains.push_back(current);
-            current = TRoadChain();
+
+        if (tailRevIt != tailMap.end()) {
+            const std::size_t idx = tailRevIt->second;
+            eraseTail(idx);
+            chains[idx].points.push_back(pFrom);
+            chains[idx].tailNode = seg.fromNode;
+            auto mergeIt = headMap.find({seg.fromNode, styleKey});
+            if (mergeIt != headMap.end() && mergeIt->second != idx) {
+                const std::size_t other = mergeIt->second;
+                if (!chains[other].points.empty()) {
+                    for (std::size_t i = 1; i < chains[other].points.size(); ++i)
+                        chains[idx].points.push_back(chains[other].points[i]);
+                }
+                eraseHead(other);
+                eraseTail(other);
+                chains[idx].tailNode = chains[other].tailNode;
+                chains[other].points.clear();
+            }
+            tailMap[{chains[idx].tailNode, styleKey}] = idx;
+            continue;
         }
-        TRoadStyle const style = RoadStyle(seg.roadClass, seg.classNibble);
-        if (current.points.empty()) {
-            current.style = style;
-        } else if (!SameRoadStyle(current.style, style)) {
-            chains.push_back(current);
-            current = TRoadChain();
-            current.style = style;
+
+        if (headIt != headMap.end()) {
+            const std::size_t idx = headIt->second;
+            eraseHead(idx);
+            chains[idx].points.insert(chains[idx].points.begin(), pFrom);
+            chains[idx].headNode = seg.fromNode;
+            auto mergeIt = tailMap.find({seg.fromNode, styleKey});
+            if (mergeIt != tailMap.end() && mergeIt->second != idx) {
+                const std::size_t other = mergeIt->second;
+                // prepend other chain
+                if (!chains[other].points.empty()) {
+                    std::vector<MapPoint> merged = chains[other].points;
+                    for (std::size_t i = 1; i < chains[idx].points.size(); ++i)
+                        merged.push_back(chains[idx].points[i]);
+                    chains[idx].points = std::move(merged);
+                }
+                eraseTail(other);
+                eraseHead(other);
+                chains[idx].headNode = chains[other].headNode;
+                chains[other].points.clear();
+            }
+            headMap[{chains[idx].headNode, styleKey}] = idx;
+            continue;
         }
-        if (current.points.empty() || !SamePoint(current.points.back(), MapPoint{seg.x0, seg.y0})) {
-            current.points.push_back({seg.x0, seg.y0});
+
+        if (headRevIt != headMap.end()) {
+            const std::size_t idx = headRevIt->second;
+            eraseHead(idx);
+            chains[idx].points.insert(chains[idx].points.begin(), pTo);
+            chains[idx].headNode = seg.toNode;
+            auto mergeIt = tailMap.find({seg.toNode, styleKey});
+            if (mergeIt != tailMap.end() && mergeIt->second != idx) {
+                const std::size_t other = mergeIt->second;
+                if (!chains[other].points.empty()) {
+                    std::vector<MapPoint> merged = chains[other].points;
+                    for (std::size_t i = 1; i < chains[idx].points.size(); ++i)
+                        merged.push_back(chains[idx].points[i]);
+                    chains[idx].points = std::move(merged);
+                }
+                eraseTail(other);
+                eraseHead(other);
+                chains[idx].headNode = chains[other].headNode;
+                chains[other].points.clear();
+            }
+            headMap[{chains[idx].headNode, styleKey}] = idx;
+            continue;
         }
-        current.points.push_back({seg.x1, seg.y1});
-        prevPoint = MapPoint{seg.x1, seg.y1};
-        havePrevPoint = true;
-        pendingNode = seg.toNode;
-        havePendingNode = true;
+
+        TRoadChain chain;
+        chain.points = {pFrom, pTo};
+        chain.style = style;
+        chain.styleKey = styleKey;
+        chain.headNode = seg.fromNode;
+        chain.tailNode = seg.toNode;
+        const std::size_t idx = chains.size();
+        chains.push_back(std::move(chain));
+        headMap[{seg.fromNode, styleKey}] = idx;
+        tailMap[{seg.toNode, styleKey}] = idx;
     }
-    if (!current.points.empty())
-        chains.push_back(current);
-    return chains;
+
+    // Compact: drop emptied chains.
+    std::vector<TRoadChain> out;
+    out.reserve(chains.size());
+    for (auto& c : chains) {
+        if (c.points.size() >= 2)
+            out.push_back(std::move(c));
+    }
+    return out;
 }
 
 MapLayer* FindOrCreateLineLayer(std::vector<MapLayer>& layers, const TRoadStyle& style) {
@@ -634,33 +759,28 @@ MapLayer* FindOrCreateLineLayer(std::vector<MapLayer>& layers, const TRoadStyle&
 }
 
 /// Appends the fill quad of one edge of a road chain.
-/// `a` and `b` are the offset points of the edge endpoints; `nx`/`ny` is
-/// the unit side normal of the edge direction.
+/// `a` and `b` are centerline endpoints; `oa` and `ob` are the per-vertex
+/// pixel offsets (already including half-width and any miter scaling).
 void AddLineChainEdge(std::vector<MapLayer>& layers, const MapPoint& a, const MapPoint& b,
-                      float nx, float ny, TRoadStyle const& style) {
+                      const MapPoint& oa, const MapPoint& ob, TRoadStyle const& style) {
     MapLayer* layer = FindOrCreateLineLayer(layers, style);
-    auto appendQuad = [&](float halfWidth, Color const& color) {
-        if (layer->lineVertices.size() + 4 > 65535)
-            return;
-        std::uint8_t const r = ToByte(color.r);
-        std::uint8_t const g = ToByte(color.g);
-        std::uint8_t const bl = ToByte(color.b);
-        std::uint8_t const al = ToByte(color.a);
-        float const ox = nx * halfWidth;
-        float const oy = ny * halfWidth;
-        layer->lineVertices.push_back({a.x, a.y,  ox,  oy, r, g, bl, al});
-        layer->lineVertices.push_back({a.x, a.y, -ox, -oy, r, g, bl, al});
-        layer->lineVertices.push_back({b.x, b.y, -ox, -oy, r, g, bl, al});
-        layer->lineVertices.push_back({b.x, b.y,  ox,  oy, r, g, bl, al});
-        std::uint16_t const v = static_cast<std::uint16_t>(layer->lineVertices.size() - 4);
-        layer->indices.push_back(v);
-        layer->indices.push_back(static_cast<std::uint16_t>(v + 1));
-        layer->indices.push_back(static_cast<std::uint16_t>(v + 2));
-        layer->indices.push_back(v);
-        layer->indices.push_back(static_cast<std::uint16_t>(v + 2));
-        layer->indices.push_back(static_cast<std::uint16_t>(v + 3));
-    };
-    appendQuad(style.widthPx * 0.5f, style.color);
+    if (layer->lineVertices.size() + 4 > 65535)
+        return;
+    std::uint8_t const r = ToByte(style.color.r);
+    std::uint8_t const g = ToByte(style.color.g);
+    std::uint8_t const bl = ToByte(style.color.b);
+    std::uint8_t const al = ToByte(style.color.a);
+    layer->lineVertices.push_back({a.x, a.y,  oa.x,  oa.y, r, g, bl, al});
+    layer->lineVertices.push_back({a.x, a.y, -oa.x, -oa.y, r, g, bl, al});
+    layer->lineVertices.push_back({b.x, b.y, -ob.x, -ob.y, r, g, bl, al});
+    layer->lineVertices.push_back({b.x, b.y,  ob.x,  ob.y, r, g, bl, al});
+    std::uint16_t const v = static_cast<std::uint16_t>(layer->lineVertices.size() - 4);
+    layer->indices.push_back(v);
+    layer->indices.push_back(static_cast<std::uint16_t>(v + 1));
+    layer->indices.push_back(static_cast<std::uint16_t>(v + 2));
+    layer->indices.push_back(v);
+    layer->indices.push_back(static_cast<std::uint16_t>(v + 2));
+    layer->indices.push_back(static_cast<std::uint16_t>(v + 3));
 }
 
 void AddPolygonToLayers(std::vector<MapLayer>& layers, const std::vector<MapPoint>& points,
@@ -754,7 +874,7 @@ bool LoadSegmentCache(const std::filesystem::path& cachePath, std::vector<MapDec
         return false;
     SegmentCacheHeader h{};
     in.read(reinterpret_cast<char*>(&h), sizeof(h));
-    if (!in || std::memcmp(h.magic, "N2SEGS9", 7) != 0 || h.version != 9)
+    if (!in || std::memcmp(h.magic, "N2SEGS10", 7) != 0 || h.version != 10)
         return false;
     segments.resize(h.count);
     in.read(reinterpret_cast<char*>(segments.data()), static_cast<std::streamsize>(static_cast<std::size_t>(h.count) * sizeof(MapDecoder::SegmentData)));
@@ -771,8 +891,8 @@ void SaveSegmentCache(const std::filesystem::path& cachePath, const std::vector<
     if (!out)
         return;
     SegmentCacheHeader h{};
-    std::memcpy(h.magic, "N2SEGS9", 7);
-    h.version = 9;
+    std::memcpy(h.magic, "N2SEGS10", 7);
+    h.version = 10;
     h.count = static_cast<std::uint32_t>(segments.size());
     h.minX = minX; h.minY = minY; h.maxX = maxX; h.maxY = maxY;
     out.write(reinterpret_cast<const char*>(&h), sizeof(h));
@@ -858,59 +978,163 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
             return false;
         }
 
+        // Try to load real quad info blocks (CData+0x356c/0x35e4) from map files.
+        {
+            std::error_code qec;
+            for (const auto& name : {"cnode.dat", "cline.dat"}) {
+                auto qp = dir / name;
+                if (!std::filesystem::exists(qp, qec)) continue;
+                std::ifstream qf(qp, std::ios::binary);
+                if (!qf) continue;
+                nav2::TBytes qbytes((std::istreambuf_iterator<char>(qf)), std::istreambuf_iterator<char>());
+                if (geom.Nodes().LoadNodeQuadInfoFromBuffer(qbytes)) {
+                    std::cerr << "Loaded real node quad info from " << name << std::endl;
+                    break;
+                }
+            }
+            auto fp = dir / "faces.dat";
+            if (std::filesystem::exists(fp, qec)) {
+                std::ifstream ff(fp, std::ios::binary);
+                if (ff) {
+                    nav2::TBytes fbytes((std::istreambuf_iterator<char>(ff)), std::istreambuf_iterator<char>());
+                    if (geom.Nodes().LoadFaceQuadInfoFromBuffer(fbytes, 0))
+                        std::cerr << "Loaded real face quad info from faces.dat" << std::endl;
+                }
+            }
+        }
+
         segments.reserve(200000);
         std::cerr << "Decoding road segments (nodes=" << geom.NodeCount() << ")..." << std::endl;
-        geom.ForEachSegment([&](const nav2::TRoadSegment& seg) -> bool {
-            if (seg.ferry)
-                return true;
-            auto pushEdge = [&](double ax, double ay, double bx, double by) {
-                const float x0 = static_cast<float>(ax);
-                const float y0 = static_cast<float>(ay);
-                const float x1 = static_cast<float>(bx);
-                const float y1 = static_cast<float>(by);
-                if (x0 < -180.0f || x0 > 180.0f || x1 < -180.0f || x1 > 180.0f
-                    || y0 < -90.0f || y0 > 90.0f || y1 < -90.0f || y1 > 90.0f) {
-                    return;
-                }
-                minX_ = std::min(minX_, std::min(x0, x1));
-                minY_ = std::min(minY_, std::min(y0, y1));
-                maxX_ = std::max(maxX_, std::max(x0, x1));
-                maxY_ = std::max(maxY_, std::max(y0, y1));
-                segments.push_back({x0, y0, x1, y1,
-                                    static_cast<std::uint8_t>(seg.roadClass),
-                                    static_cast<std::uint8_t>((seg.rawClassCode >> 4) & 0xfu),
-                                    static_cast<std::uint8_t>(seg.subClass),
-                                    seg.fromNode,
-                                    seg.toNode});
-            };
 
-            if (seg.shapePoints.empty()) {
-                pushEdge(seg.from.longitude, seg.from.latitude, seg.to.longitude, seg.to.latitude);
-            } else {
-                double px = seg.from.longitude;
-                double py = seg.from.latitude;
-                for (const auto& sp : seg.shapePoints) {
-                    pushEdge(px, py, sp.longitude, sp.latitude);
-                    px = sp.longitude;
-                    py = sp.latitude;
+        // Build a quad stream and iterate it with CQuadTree/CAreaResolver,
+        // matching the original quad-based node iteration structure.
+        const std::uint32_t nodeCount = static_cast<std::uint32_t>(geom.NodeCount());
+        const std::uint32_t pageCount = geom.Nodes().PageCount();
+        std::uint32_t pageShift = 0;
+        while ((1u << (pageShift + 1)) <= (nodeCount / std::max(1u, pageCount)) + 1)
+            ++pageShift;
+
+        nav2::TQuadInfo qi = geom.Nodes().NodeQuadInfo();
+        nav2::TBytes const* qdata = &geom.Nodes().CNodeData();
+        std::uint32_t qBaseBit = geom.Nodes().NodeQuadBaseBit();
+
+        // Fallback: synthetic one-leaf-per-page quad stream when the real
+        // TQuadInfo block has not been loaded.
+        nav2::TBytes synthBuf;
+        if (qi.bitsPerRecord == 0 || qi.levelCount[0] == 0) {
+            std::uint32_t const recordCount = pageCount;
+            qi = nav2::TQuadInfo{};
+            qi.levelStart[0] = 0;
+            qi.levelCount[0] = recordCount;
+            qi.rectLeft = -2000000000;
+            qi.rectTop = -2000000000;
+            qi.rectRight = 2000000000;
+            qi.rectBottom = 2000000000;
+            qi.baseNodeCount = 0;
+            qi.baseSortPos = 0;
+            qi.manyBitsA0 = 32;
+            qi.manyBitsA1 = 32;
+            qi.manyBitsB0 = 1;
+            qi.manyBitsB1 = 1;
+            qi.bitsPerRecord = 65; // 1 (leaf flag) + 32 + 32
+
+            synthBuf.assign(static_cast<std::size_t>((static_cast<std::uint64_t>(recordCount) * 65 + 7) / 8), 0);
+            auto setBit = [&](std::uint64_t bit) {
+                synthBuf[static_cast<std::size_t>(bit >> 3)] |= static_cast<std::uint8_t>(1u << (bit & 7));
+            };
+            for (std::uint32_t i = 0; i < recordCount; ++i) {
+                std::uint64_t bp = static_cast<std::uint64_t>(i) * 65;
+                bp += 1;
+                std::uint32_t const nodeStart = i << pageShift;
+                std::uint32_t const countInPage = std::min(1u << pageShift, nodeCount - std::min(nodeCount, nodeStart));
+                for (int b = 0; b < 32; ++b, ++bp)
+                    if ((nodeStart >> b) & 1u)
+                        setBit(bp);
+                for (int b = 0; b < 32; ++b, ++bp)
+                    if ((countInPage >> b) & 1u)
+                        setBit(bp);
+            }
+            qdata = &synthBuf;
+            qBaseBit = 0;
+        }
+
+        nav2::TQuadInfo const* faceQi = (geom.Nodes().FaceQuadInfo().bitsPerRecord != 0) ? &geom.Nodes().FaceQuadInfo() : nullptr;
+        nav2::TBytes const* faceData = faceQi ? &geom.Nodes().CNodeData() : nullptr;
+        std::uint32_t faceBase = geom.Nodes().FaceQuadBaseBit();
+
+        const int nodeLevel = (qi.bitsPerRecord != 0 && geom.Nodes().NodeQuadInfo().bitsPerRecord != 0)
+            ? geom.Nodes().NodeQuadLevel() : 0;
+        const int nodeBitCount = (geom.Nodes().NodeQuadInfo().bitsPerRecord != 0)
+            ? geom.Nodes().NodeQuadBitCount() : 0;
+
+        nav2::CAreaResolver resolver;
+        resolver.Init(&qi, qdata, qBaseBit, nodeLevel, nodeBitCount, faceQi, faceData, faceBase, 0, 0);
+        resolver.GetFirstQuad(0, 3, -2000000000, -2000000000, 2000000000, 2000000000);
+
+        std::int32_t qNodeStart = 0;
+        std::int32_t qNodeCount = 0;
+        std::int32_t qLeft = 0;
+        std::int32_t qTop = 0;
+        std::int32_t qRight = 0;
+        std::int32_t qBottom = 0;
+        while (resolver.GetNextQuad(qNodeStart, qNodeCount, qLeft, qTop, qRight, qBottom)) {
+            const std::uint32_t start = static_cast<std::uint32_t>(std::max(0, qNodeStart));
+            const std::uint32_t end = std::min(nodeCount, start + static_cast<std::uint32_t>(std::max(0, qNodeCount)));
+            std::vector<nav2::TRoadSegment> segs;
+            for (std::uint32_t nodeId = start; nodeId < end; ++nodeId) {
+                if (!geom.GetNodeSegments(nodeId, segs))
+                    continue;
+                for (const nav2::TRoadSegment& seg : segs) {
+                    if (seg.ferry)
+                        continue;
+                    if (nodeId != std::min(seg.fromNode, seg.toNode))
+                        continue;
+                    auto pushEdge = [&](double ax, double ay, double bx, double by) {
+                        const float x0 = static_cast<float>(ax);
+                        const float y0 = static_cast<float>(ay);
+                        const float x1 = static_cast<float>(bx);
+                        const float y1 = static_cast<float>(by);
+                        if (x0 < -180.0f || x0 > 180.0f || x1 < -180.0f || x1 > 180.0f
+                            || y0 < -90.0f || y0 > 90.0f || y1 < -90.0f || y1 > 90.0f) {
+                            return;
+                        }
+                        minX_ = std::min(minX_, std::min(x0, x1));
+                        minY_ = std::min(minY_, std::min(y0, y1));
+                        maxX_ = std::max(maxX_, std::max(x0, x1));
+                        maxY_ = std::max(maxY_, std::max(y0, y1));
+                        segments.push_back({x0, y0, x1, y1,
+                                            static_cast<std::uint8_t>(seg.roadClass),
+                                            static_cast<std::uint8_t>((seg.rawClassCode >> 4) & 0xfu),
+                                            static_cast<std::uint8_t>(seg.subClass),
+                                            seg.fromNode,
+                                            seg.toNode});
+                    };
+
+                    if (seg.shapePoints.empty()) {
+                        pushEdge(seg.from.longitude, seg.from.latitude, seg.to.longitude, seg.to.latitude);
+                    } else {
+                        double px = seg.from.longitude;
+                        double py = seg.from.latitude;
+                        for (const auto& sp : seg.shapePoints) {
+                            pushEdge(px, py, sp.longitude, sp.latitude);
+                            px = sp.longitude;
+                            py = sp.latitude;
+                        }
+                        pushEdge(px, py, seg.to.longitude, seg.to.latitude);
+                    }
                 }
-                pushEdge(px, py, seg.to.longitude, seg.to.latitude);
             }
-            if ((segments.size() % 50000) == 0) {
-                BuildTiles(segments, false);
-            }
-            return true;
-        });
+        }
 
         SaveSegmentCache(cachePath, segments, minX_, minY_, maxX_, maxY_);
         std::cerr << "Saved segment cache: " << cachePath << " (" << segments.size() << " segments)" << std::endl;
     }
 
-    BuildTiles(segments, true);
+    BuildTiles(std::move(segments), true);
     return true;
 }
 
-void MapDecoder::BuildTiles(const std::vector<MapDecoder::SegmentData>& segments,
+void MapDecoder::BuildTiles(std::vector<MapDecoder::SegmentData> segments,
                             bool takeFaceLayers) {
     std::vector<MapTile> tiles;
     if (segments.empty() || !(minX_ <= maxX_ && minY_ <= maxY_)) {
@@ -957,55 +1181,33 @@ void MapDecoder::BuildTiles(const std::vector<MapDecoder::SegmentData>& segments
 
     // Consecutive segments are merged into chains so the rendered ribbon
     // keeps a single offset at shared endpoints.
-    const std::vector<TRoadChain> chains = BuildRoadChains(segments);
+    std::vector<TRoadChain> chains = BuildRoadChains(segments);
+    std::vector<MapDecoder::SegmentData>().swap(segments);
     for (const TRoadChain& chain : chains) {
         const std::size_t edgeCount = chain.points.size() - 1;
         if (edgeCount == 0)
             continue;
-        std::vector<MapPoint> offsetPoints(edgeCount + 1);
-        for (std::size_t i = 0; i <= edgeCount; ++i) {
-            // The offset of a vertex follows the direction of the edge that
-            // ends at it (the first vertex uses the first edge), so every
-            // vertex has one shared offset point for its two neighbouring
-            // edges of the chain.
-            float dx;
-            float dy;
-            if (i == 0) {
-                dx = chain.points[1].x - chain.points[0].x;
-                dy = chain.points[1].y - chain.points[0].y;
-            } else {
-                dx = chain.points[i].x - chain.points[i - 1].x;
-                dy = chain.points[i].y - chain.points[i - 1].y;
-            }
-            float len = std::hypot(dx, dy);
-            float nx = 0.0f;
-            float ny = 0.0f;
-            if (len > 1e-9f) {
-                nx = -dy / len;
-                ny = dx / len;
-            }
-            float const halfWidth = chain.style.widthPx * 0.5f;
-            offsetPoints[i] = {chain.points[i].x + nx * halfWidth,
-                               chain.points[i].y + ny * halfWidth};
-        }
+        float const halfWidth = chain.style.widthPx * 0.5f;
         for (std::size_t i = 0; i < edgeCount; ++i) {
-            float dx = chain.points[i + 1].x - chain.points[i].x;
-            float dy = chain.points[i + 1].y - chain.points[i].y;
-            float len = std::hypot(dx, dy);
+            float const dx = chain.points[i + 1].x - chain.points[i].x;
+            float const dy = chain.points[i + 1].y - chain.points[i].y;
+            float const len = std::hypot(dx, dy);
             if (len < 1e-9f)
                 continue;
-            float nx = -dy / len;
-            float ny = dx / len;
+            float const nx = -dy / len;
+            float const ny = dx / len;
+            MapPoint const off{nx * halfWidth, ny * halfWidth};
             float const mx = (chain.points[i].x + chain.points[i + 1].x) * 0.5f;
             float const my = (chain.points[i].y + chain.points[i + 1].y) * 0.5f;
             TileCoord tc = TileForPoint(mx, my);
             if (tc.x < minTile.x || tc.x > maxTile.x || tc.y < minTile.y || tc.y > maxTile.y)
                 continue;
             MapTile& tile = tiles[FlatTileIndex(tc.x, tc.y, minTile.x, minTile.y, tilesX)];
-            AddLineChainEdge(tile.layers, offsetPoints[i], offsetPoints[i + 1], nx, ny,
-                             chain.style);
+            AddLineChainEdge(tile.layers, chain.points[i], chain.points[i + 1],
+                             off, off, chain.style);
         }
     }
+    std::vector<TRoadChain>().swap(chains);
 
     if (takeFaceLayers) {
         std::map<std::pair<int, int>, std::vector<MapLayer>>().swap(faceLayers_);

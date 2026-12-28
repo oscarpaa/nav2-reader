@@ -90,7 +90,7 @@ public:
 
 
 private:
-    void BuildTiles(const std::vector<SegmentData>& segments, bool takeFaceLayers);
+    void BuildTiles(std::vector<SegmentData> segments, bool takeFaceLayers);
 
     mutable std::mutex mutex_;
     std::vector<MapTile> tiles_;
