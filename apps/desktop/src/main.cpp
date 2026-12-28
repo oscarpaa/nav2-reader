@@ -8,6 +8,7 @@
 #include <iostream>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "gl/Camera.hpp"
 #include "gl/MapDecoder.hpp"
@@ -18,6 +19,7 @@ namespace {
 struct AppState {
     core::Camera camera;
     core::MapRenderer renderer;
+    std::vector<core::MapTile> tiles;
     bool dragging = false;
     double lastX = 0.0;
     double lastY = 0.0;
@@ -136,11 +138,11 @@ int main(int argc, char** argv) {
 
         const double now = glfwGetTime();
         if (decoder.HasUpdate() && (now - lastTileUpdate > 0.5 || loaded.load())) {
-            auto tiles = decoder.TakeTilesSnapshot();
+            state.tiles = decoder.TakeTilesSnapshot();
             float minX = 0, minY = 0, maxX = 0, maxY = 0;
             decoder.GetBounds(minX, minY, maxX, maxY);
-            if (!tiles.empty()) {
-                state.renderer.SetTiles(tiles);
+            if (!state.tiles.empty()) {
+                state.renderer.SetTiles(state.tiles);
                 if (!applied) {
                     applied = true;
                     const float cx = (minX + maxX) * 0.5f;

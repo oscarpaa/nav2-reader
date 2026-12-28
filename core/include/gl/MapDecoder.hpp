@@ -2,8 +2,10 @@
 
 #include <atomic>
 #include <cstdint>
+#include <map>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace core {
@@ -25,12 +27,27 @@ enum class LayerKind : std::uint8_t {
     Line = 1,
 };
 
+/// One road ribbon vertex: map position plus a perpendicular offset in pixels.
+struct TLineVertex {
+    float x = 0.0f;
+    float y = 0.0f;
+    float ox = 0.0f;
+    float oy = 0.0f;
+    std::uint8_t r = 0;
+    std::uint8_t g = 0;
+    std::uint8_t b = 0;
+    std::uint8_t a = 255;
+};
+
 struct MapLayer {
     LayerKind kind = LayerKind::Line;
     Color color{};
+    float widthPx = 1.0f;
     std::vector<MapPoint> vertices;
+    std::vector<TLineVertex> lineVertices;
     std::vector<std::uint16_t> indices;
     int minZoom = 0;
+    int zOrder = 0;
 };
 
 struct MapTile {
@@ -49,6 +66,10 @@ public:
         float x1 = 0.0f;
         float y1 = 0.0f;
         std::uint8_t roadClass = 0;
+        std::uint8_t classNibble = 0;
+        std::uint8_t subClass = 0;
+        std::uint32_t fromNode = 0;
+        std::uint32_t toNode = 0;
     };
 
     struct FaceData {
@@ -69,11 +90,11 @@ public:
 
 
 private:
-    void BuildTiles(const std::vector<SegmentData>& segments,
-                    const std::vector<FaceData>& faces);
+    void BuildTiles(const std::vector<SegmentData>& segments, bool takeFaceLayers);
 
     mutable std::mutex mutex_;
     std::vector<MapTile> tiles_;
+    std::map<std::pair<int, int>, std::vector<MapLayer>> faceLayers_;
     float minX_ = 0.0f;
     float minY_ = 0.0f;
     float maxX_ = 0.0f;

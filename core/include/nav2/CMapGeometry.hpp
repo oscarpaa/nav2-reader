@@ -22,6 +22,7 @@ struct TRoadSegment {
     std::uint32_t roadClass = 0;
     std::uint32_t subClass = 0;
     std::uint32_t flags = 0;
+    std::uint32_t rawClassCode = 0;
     std::uint32_t nameRef = 0;
     bool ferry = false;
     std::vector<TGeoPoint> shapePoints;

@@ -62,8 +62,7 @@ public:
     static TFaceMetInfo ParseMetFile(std::string const& path);
     static std::vector<TFaceRec> DecodeRecords(TBytes const& dat, TFaceMetInfo const& met,
                                                std::size_t byteOffset, std::size_t maxRecords = 16);
-    std::vector<TFaceRec> DecodeAllFaces(TBytes const& dat, TFaceMetInfo const& met,
-                                         std::size_t maxRecords = 100000) const;
+    std::vector<TFaceRec> DecodeAllFaces(TBytes const& dat, TFaceMetInfo const& met) const;
 
     bool Valid() const { return valid_; }
     std::uint32_t Version() const { return version_; }

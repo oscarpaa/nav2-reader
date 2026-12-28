@@ -32,6 +32,7 @@ private:
         LayerKind kind = LayerKind::Line;
         Color color{};
         int minZoom = 0;
+        int zOrder = 0;
     };
 
     struct GpuTile {
@@ -42,17 +43,23 @@ private:
         std::vector<GpuLayer> layers;
     };
 
-    bool CreateProgram();
-    void DestroyProgram();
+    bool CreatePrograms();
+    void DestroyPrograms();
     void DestroyTiles();
+    void UploadTiles(int zoomBucket);
 
-    unsigned int program_ = 0;
-    int uMvp_ = -1;
-    int uColor_ = -1;
+    unsigned int fillProgram_ = 0;
+    unsigned int lineProgram_ = 0;
+    int uFillMvp_ = -1;
+    int uFillColor_ = -1;
+    int uLineMvp_ = -1;
+    int uLineWorldPerPixel_ = -1;
     int viewportWidth_ = 1;
     int viewportHeight_ = 1;
+    int uploadedBucket_ = -1;
     Camera camera_;
     std::vector<GpuTile> tiles_;
+    const std::vector<MapTile>* tilesSource_ = nullptr;
 };
 
 } // namespace core

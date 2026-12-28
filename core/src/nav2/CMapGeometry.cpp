@@ -78,6 +78,7 @@ bool CMapGeometry::GetNodeSegments(std::uint32_t nodeId,
         segment.roadClass = line.roadClass;
         segment.subClass = line.subClass;
         segment.flags = line.flags;
+        segment.rawClassCode = line.rawClassCode;
         segment.nameRef = line.nameRef;
         segment.ferry = line.ferry;
         if (!line.shapePoints.empty()) {
