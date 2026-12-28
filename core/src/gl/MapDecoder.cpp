@@ -508,14 +508,18 @@ TTriangulation TriangulatePolygon(std::vector<MapPoint> points) {
             ++v;
         std::size_t const v1 = next[v];
         std::size_t const v2 = next[v1];
-        indices.push_back(static_cast<std::uint16_t>(v));
-        indices.push_back(static_cast<std::uint16_t>(v1));
-        indices.push_back(static_cast<std::uint16_t>(v2));
+        if (std::abs(Cross(points[v], points[v1], points[v2])) > 1e-12f) {
+            indices.push_back(static_cast<std::uint16_t>(v));
+            indices.push_back(static_cast<std::uint16_t>(v1));
+            indices.push_back(static_cast<std::uint16_t>(v2));
+        }
     }
     if (indices.size() < (n - 2) * 3) {
         std::vector<std::uint16_t> fan;
         fan.reserve((n - 2) * 3);
         for (std::size_t i = 1; i + 1 < n; ++i) {
+            if (std::abs(Cross(points[0], points[i], points[i + 1])) <= 1e-12f)
+                continue;
             fan.push_back(0);
             fan.push_back(static_cast<std::uint16_t>(i));
             fan.push_back(static_cast<std::uint16_t>(i + 1));
@@ -558,53 +562,118 @@ TRoadStyle RoadStyle(std::uint8_t roadClass, std::uint8_t classNibble) {
     return s;
 }
 
-enum class EFaceCategory {
-    kWater,
-    kGreen,
-    kLand,
-    kDetail,
-};
-
-EFaceCategory FaceCategory(std::uint32_t type) {
-    if (type == 0 || type == 1 || type == 12)
-        return EFaceCategory::kWater;
-    if (type == 40 || type == 50 || type == 60 || type == 70 || type == 71)
-        return EFaceCategory::kGreen;
-    if (type == 20 || type == 2 || type == 3 || type == 4 || type == 5
-        || type == 6 || type == 10)
-        return EFaceCategory::kLand;
-    return EFaceCategory::kDetail;
-}
-
-Color FaceColor(std::uint32_t type) {
-    switch (FaceCategory(type)) {
-    case EFaceCategory::kWater: return {0.72f, 0.84f, 0.94f, 1.0f};
-    case EFaceCategory::kGreen: return {0.79f, 0.88f, 0.75f, 1.0f};
-    case EFaceCategory::kLand:  return {0.87f, 0.85f, 0.81f, 1.0f};
-    case EFaceCategory::kDetail: return {0.89f, 0.88f, 0.84f, 1.0f};
+int FaceMinVisibleLevel(std::uint32_t type) {
+    switch (type) {
+    case 0:
+    case 1:
+    case 2:
+    case 0x1e:
+    case 221:
+    case 223:
+        return 0;
+    case 0x0c:
+    case 0x14:
+    case 0x28:
+    case 0x46:
+    case 0x47:
+        return 1;
+    case 0x6a:
+    case 0x98:
+    case 200:
+    case 0xd0:
+    case 0xd1:
+    case 0xd2:
+        return 2;
+    case 3:
+    case 0x32:
+    case 0x3c:
+        return 3;
+    case 4:
+    case 10:
+    case 100:
+    case 0xc9:
+    case 0xca:
+    case 0xcb:
+    case 0xcc:
+    case 0xcd:
+    case 0xce:
+    case 0xcf:
+    case 0xd3:
+        return 4;
+    case 5:
+    case 6:
+        return 5;
+    default:
+        return 6;
     }
-    return {0.89f, 0.88f, 0.84f, 1.0f};
 }
 
 int FaceSortOrder(std::uint32_t type) {
-    // Water is the lowest layer; land, green areas and detail draw over it.
-    switch (FaceCategory(type)) {
-    case EFaceCategory::kWater:  return 0;
-    case EFaceCategory::kDetail: return 1;
-    case EFaceCategory::kGreen:  return 2;
-    case EFaceCategory::kLand:   return 3;
+    switch (type) {
+    case 12:  return 0;
+    case 1:   return 1;
+    case 30:  return 2;
+    case 40:  return 3;
+    case 20:  return 4;
+    case 70:  return 5;
+    case 71:  return 6;
+    case 0:   return 7;
+    case 60:  return 8;
+    case 50:  return 9;
+    case 2:   return 10;
+    case 3:   return 11;
+    case 106: return 12;
+    case 152: return 13;
+    case 4:   return 14;
+    case 100: return 15;
+    case 10:  return 16;
+    case 5:   return 17;
+    case 6:   return 18;
+    case 221: return 10;
+    case 223: return 10;
+    default:  return 0;
     }
-    return 0;
 }
 
-int FaceMinZoom(std::uint32_t type) {
-    switch (FaceCategory(type)) {
-    case EFaceCategory::kWater: return -10;
-    case EFaceCategory::kLand:  return -10;
-    case EFaceCategory::kGreen: return 1;
-    case EFaceCategory::kDetail: return 3;
+Color FaceColor(std::uint32_t type) {
+    switch (type) {
+    case 1:
+    case 2:
+    case 221:
+    case 223:
+        return {0.72f, 0.84f, 0.94f, 1.0f};
+    case 0:
+    case 12:
+    case 3:
+    case 4:
+    case 5:
+    case 6:
+        return {0.87f, 0.85f, 0.81f, 1.0f};
+    case 20:
+    case 205:
+    case 206:
+    case 207:
+    case 218:
+        return {0.90f, 0.89f, 0.85f, 1.0f};
+    case 40:
+    case 70:
+    case 71:
+    case 216:
+    case 217:
+        return {0.79f, 0.88f, 0.75f, 1.0f};
+    case 30:
+        return {0.86f, 0.86f, 0.82f, 1.0f};
+    case 50:
+    case 60:
+        return {0.84f, 0.87f, 0.80f, 1.0f};
+    case 10:
+    case 100:
+    case 106:
+    case 152:
+        return {0.83f, 0.82f, 0.78f, 1.0f};
+    default:
+        return {0.89f, 0.88f, 0.84f, 1.0f};
     }
-    return -10;
 }
 
 std::uint8_t ToByte(float v) {
@@ -895,7 +964,7 @@ std::map<std::pair<int, int>, std::vector<MapLayer>> BuildFaceLayers(
         const TileCoord first = TileForPoint(faceMinX, faceMinY);
         const TileCoord last = TileForPoint(faceMaxX, faceMaxY);
         const Color color = FaceColor(face.type);
-        const int minZoom = FaceMinZoom(face.type);
+        const int minZoom = FaceMinVisibleLevel(face.type);
         const int zOrder = FaceSortOrder(face.type);
         for (int ty = first.y; ty <= last.y; ++ty) {
             for (int tx = first.x; tx <= last.x; ++tx) {
