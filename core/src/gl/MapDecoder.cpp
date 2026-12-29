@@ -16,6 +16,7 @@
 
 #include "nav2/CDRM.hpp"
 #include "nav2/CFaceFile.hpp"
+#include "nav2/CData.hpp"
 #include "nav2/CGeoProjection.hpp"
 #include "nav2/CMapGeometry.hpp"
 #include "nav2/CMetaFile.hpp"
@@ -340,17 +341,20 @@ std::size_t FlatTileIndex(int tx, int ty, int minTx, int minTy, int tilesX) {
     return static_cast<std::size_t>((ty - minTy) * tilesX + (tx - minTx));
 }
 
-float Cross(const MapPoint& a, const MapPoint& b, const MapPoint& c) {
-    return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+double Cross(const MapPoint& a, const MapPoint& b, const MapPoint& c) {
+    return (static_cast<double>(b.x) - static_cast<double>(a.x))
+         * (static_cast<double>(c.y) - static_cast<double>(a.y))
+         - (static_cast<double>(b.y) - static_cast<double>(a.y))
+         * (static_cast<double>(c.x) - static_cast<double>(a.x));
 }
 
 bool PointInTri(const MapPoint& p, const MapPoint& a, const MapPoint& b, const MapPoint& c) {
-    constexpr float kEps = 1e-12f;
+    constexpr double kEps = 0.0;
     return Cross(a, b, p) > kEps && Cross(b, c, p) > kEps && Cross(c, a, p) > kEps;
 }
 
 void CleanPolygon(std::vector<MapPoint>& points) {
-    constexpr float kEps = 1e-12f;
+    constexpr double kEps = 1e-12;
     bool changed = true;
     while (changed && points.size() >= 3) {
         changed = false;
@@ -359,7 +363,8 @@ void CleanPolygon(std::vector<MapPoint>& points) {
         for (const MapPoint& p : points) {
             if (!cleaned.empty()) {
                 const MapPoint& last = cleaned.back();
-                if (std::abs(p.x - last.x) < 1e-7f && std::abs(p.y - last.y) < 1e-7f)
+                if (std::abs(static_cast<double>(p.x) - static_cast<double>(last.x)) < 1e-7
+                    && std::abs(static_cast<double>(p.y) - static_cast<double>(last.y)) < 1e-7)
                     continue;
             }
             cleaned.push_back(p);
@@ -367,7 +372,8 @@ void CleanPolygon(std::vector<MapPoint>& points) {
         if (cleaned.size() > 1) {
             const MapPoint& first = cleaned.front();
             const MapPoint& last = cleaned.back();
-            if (std::abs(first.x - last.x) < 1e-7f && std::abs(first.y - last.y) < 1e-7f)
+            if (std::abs(static_cast<double>(first.x) - static_cast<double>(last.x)) < 1e-7
+                && std::abs(static_cast<double>(first.y) - static_cast<double>(last.y)) < 1e-7)
                 cleaned.pop_back();
         }
         std::vector<MapPoint> withoutCollinear;
@@ -393,7 +399,7 @@ struct TTriangulation {
 };
 
 TTriangulation TriangulatePolygon(std::vector<MapPoint> points) {
-    constexpr float kEps = 1e-12f;
+    constexpr double kEps = 1e-12;
     TTriangulation result;
     CleanPolygon(points);
     if (points.size() < 3) {
@@ -426,14 +432,13 @@ TTriangulation TriangulatePolygon(std::vector<MapPoint> points) {
     std::size_t remaining = n;
     std::size_t v = 0;
     bool stuck = false;
-    while (remaining > 3) {
-        bool found = false;
+    const auto clipEar = [&](double epsConvex) -> bool {
         std::size_t i = v;
         for (std::size_t k = 0; k < n; ++k) {
             if (removed[i]) { i = next[i]; continue; }
             const std::size_t i0 = prev[i];
             const std::size_t i2 = next[i];
-            if (Cross(points[i0], points[i], points[i2]) > kEps) {
+            if (Cross(points[i0], points[i], points[i2]) > epsConvex) {
                 bool blocked = false;
                 for (std::size_t u = 0; u < n; ++u) {
                     if (removed[u] || u == i0 || u == i || u == i2) continue;
@@ -448,39 +453,33 @@ TTriangulation TriangulatePolygon(std::vector<MapPoint> points) {
                     removed[i] = 1;
                     --remaining;
                     v = i0;
-                    found = true;
-                    break;
+                    return true;
                 }
             }
             i = next[i];
         }
-        if (!found) {
-            stuck = true;
-            break;
-        }
+        return false;
+    };
+    while (remaining > 3) {
+        if (clipEar(kEps)) continue;
+        if (clipEar(0.0)) continue;
+        if (clipEar(-1e-9)) continue;
+        stuck = true;
+        break;
     }
     if (remaining == 3) {
         std::size_t a = 0;
         while (removed[a]) a = (a + 1) % n;
         std::size_t b = next[a];
         std::size_t c = next[b];
-        if (Cross(points[a], points[b], points[c]) > kEps) {
+        if (!stuck || std::abs(Cross(points[a], points[b], points[c])) > kEps) {
             indices.push_back(static_cast<std::uint16_t>(a));
             indices.push_back(static_cast<std::uint16_t>(b));
             indices.push_back(static_cast<std::uint16_t>(c));
         }
     }
-    if (stuck) {
-        indices.clear();
-        for (std::size_t i = 1; i + 1 < points.size(); ++i) {
-            if (std::abs(Cross(points[0], points[i], points[i + 1])) > kEps) {
-                indices.push_back(static_cast<std::uint16_t>(0));
-                indices.push_back(static_cast<std::uint16_t>(i));
-                indices.push_back(static_cast<std::uint16_t>(i + 1));
-            }
-        }
-    }
-    result.points = points;
+    // On stuck polygons, keep clipped ears only; do not emit a fan.
+    result.points = std::move(points);
     result.indices = std::move(indices);
     return result;
 }
@@ -1194,8 +1193,70 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
         const nav2::TFaceMetInfo facesMet = nav2::CFaceFile::ParseMet(ReadBytes(facesMetPath));
         const nav2::CFaceFile faceFile = nav2::CFaceFile::FromBuffer(facesDat);
         if (faceFile.Valid() && facesMet.valid) {
+            std::vector<nav2::TFaceQuadBounds> quadBounds;
+            if (facesMet.version > 809u && faceFile.IndexCount() > 0) {
+                try {
+                    std::size_t headerOffset = 0;
+                    const std::uint32_t firstWord = nav2::U32Le(facesDat.data());
+                    if (firstWord < 4096 && facesDat.size() >= 0x74) {
+                        const std::size_t cand = 4 + static_cast<std::size_t>(firstWord) * 4;
+                        if (cand + 0x74 <= facesDat.size()) {
+                            const std::uint32_t h0 = nav2::U32Le(facesDat.data() + cand);
+                            const std::size_t seekPos = cand + 0x74 + static_cast<std::size_t>(h0);
+                            if (seekPos + 4 <= facesDat.size())
+                                headerOffset = cand;
+                        }
+                    }
+                    const nav2::TQuadInfo qi = nav2::CData::ParseQuadInfo(facesDat, headerOffset);
+                    if (qi.bitsPerRecord >= 16 && qi.bitsPerRecord <= 400 && qi.rectLeft < qi.rectRight) {
+                        const std::uint32_t qBaseBit = static_cast<std::uint32_t>(headerOffset + 0x74);
+                        const std::uint32_t maxQuads =
+                            faceFile.IndexCount() << (facesMet.tail3924 & 0x1fu);
+                        quadBounds.assign(static_cast<std::size_t>(maxQuads), nav2::TFaceQuadBounds{});
+                        std::size_t leafCount = 0;
+                        for (int level = 0; level < 6; ++level) {
+                            if (qi.levelCount[level] == 0)
+                                continue;
+                            nav2::CQuadTree tree;
+                            if (tree.Construct(&qi, &facesDat, qBaseBit, level, 4) != 0)
+                                continue;
+                            tree.FindStart(qi.rectLeft, qi.rectTop, qi.rectRight, qi.rectBottom);
+                            nav2::TQuadRecord rec;
+                            while (tree.FindNext(rec, 0)) {
+                                ++leafCount;
+                                const std::uint32_t qid = rec.nodeStart;
+                                if (qid < quadBounds.size()) {
+                                    quadBounds[qid].minX = rec.left;
+                                    quadBounds[qid].minY = rec.top;
+                                    quadBounds[qid].maxX = rec.right;
+                                    quadBounds[qid].maxY = rec.bottom;
+                                    quadBounds[qid].valid = true;
+                                }
+                            }
+                        }
+                        std::size_t validBounds = 0;
+                        for (const auto& b : quadBounds) if (b.valid) ++validBounds;
+                        std::cerr << "Face quad bounds: " << validBounds << "/" << quadBounds.size()
+                                  << " leaves=" << leafCount << " levels";
+                        for (int l = 0; l < 6; ++l) if (qi.levelCount[l]) std::cerr << " " << l;
+                        std::cerr << std::endl;
+                        const bool sane = (validBounds > 0
+                                           && leafCount <= maxQuads + (maxQuads / 4)
+                                           && leafCount <= validBounds + (maxQuads / 20)
+                                           && validBounds >= maxQuads / 2);
+                        if (!sane) {
+                            std::cerr << "Face quad bounds rejected (sanity check)" << std::endl;
+                            quadBounds.clear();
+                        }
+                    }
+                } catch (const std::exception& e) {
+                    std::cerr << "Face quad bounds unavailable: " << e.what() << std::endl;
+                    quadBounds.clear();
+                }
+            }
             const std::vector<nav2::TFaceRec> recs =
-                faceFile.DecodeAllFaces(facesDat, facesMet);
+                faceFile.DecodeAllFaces(facesDat, facesMet,
+                                        quadBounds.empty() ? nullptr : &quadBounds);
             faces.reserve(recs.size());
             for (const nav2::TFaceRec& rec : recs) {
                 if (rec.points.size() < 3 || rec.points.size() > 4096)

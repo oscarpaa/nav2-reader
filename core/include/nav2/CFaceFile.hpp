@@ -53,6 +53,15 @@ struct TFaceRec {
     std::vector<std::pair<std::int32_t, std::int32_t>> points;
 };
 
+/// Per-quad coordinate bounds used by face record decoding (version > 760).
+struct TFaceQuadBounds {
+    std::int32_t minX = 0;
+    std::int32_t minY = 0;
+    std::int32_t maxX = 0;
+    std::int32_t maxY = 0;
+    bool valid = false;
+};
+
 /// Parsed contents of a faces.dat file.
 class CFaceFile {
 public:
@@ -62,7 +71,8 @@ public:
     static TFaceMetInfo ParseMetFile(std::string const& path);
     static std::vector<TFaceRec> DecodeRecords(TBytes const& dat, TFaceMetInfo const& met,
                                                std::size_t byteOffset, std::size_t maxRecords = 16);
-    std::vector<TFaceRec> DecodeAllFaces(TBytes const& dat, TFaceMetInfo const& met) const;
+    std::vector<TFaceRec> DecodeAllFaces(TBytes const& dat, TFaceMetInfo const& met,
+                                        std::vector<TFaceQuadBounds> const* quadBounds = nullptr) const;
 
     bool Valid() const { return valid_; }
     std::uint32_t Version() const { return version_; }

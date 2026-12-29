@@ -234,9 +234,10 @@ std::vector<TFaceRec> CFaceFile::DecodeRecords(TBytes const& dat, TFaceMetInfo c
                     if (extraBits > 0 && extraBits <= 31)
                         dx = static_cast<std::int32_t>(reader.NextBits(extraBits));
                 }
-                if (dx != 0) {
-                    std::uint32_t const sign = reader.NextBits(1);
-                    if (sign != 0)
+                const bool readSignX = (met.version <= 809u)
+                    || (dx != 0 && rec.pointCount != 2);
+                if (readSignX) {
+                    if (reader.NextBits(1) != 0)
                         dx = -dx;
                 }
 
@@ -250,9 +251,10 @@ std::vector<TFaceRec> CFaceFile::DecodeRecords(TBytes const& dat, TFaceMetInfo c
                     if (extraBits > 0 && extraBits <= 31)
                         dy = static_cast<std::int32_t>(reader.NextBits(extraBits));
                 }
-                if (dy != 0) {
-                    std::uint32_t const sign = reader.NextBits(1);
-                    if (sign != 0)
+                const bool readSignY = (met.version <= 809u)
+                    || (dy != 0 && rec.pointCount != 2);
+                if (readSignY) {
+                    if (reader.NextBits(1) != 0)
                         dy = -dy;
                 }
 
@@ -269,7 +271,22 @@ std::vector<TFaceRec> CFaceFile::DecodeRecords(TBytes const& dat, TFaceMetInfo c
     return out;
 }
 
-std::vector<TFaceRec> CFaceFile::DecodeAllFaces(TBytes const& dat, TFaceMetInfo const& met) const
+namespace {
+
+static std::uint32_t BitsRequiredToStore(std::uint32_t value)
+{
+    std::uint32_t bits = 0;
+    while (value != 0) {
+        ++bits;
+        value >>= 1;
+    }
+    return bits;
+}
+
+} // namespace
+
+std::vector<TFaceRec> CFaceFile::DecodeAllFaces(TBytes const& dat, TFaceMetInfo const& met,
+                                                std::vector<TFaceQuadBounds> const* quadBounds) const
 {
     std::vector<TFaceRec> out;
     if (!valid_ || !met.valid || met.trees.size() < 3)
@@ -291,11 +308,12 @@ std::vector<TFaceRec> CFaceFile::DecodeAllFaces(TBytes const& dat, TFaceMetInfo 
 
     std::uint32_t const mask = (1u << shift) - 1u;
     std::uint32_t const maxQuads = indexCount_ << shift;
-    std::int32_t const baseX = static_cast<std::int32_t>(met.tail788);
-    std::int32_t const baseY = static_cast<std::int32_t>(met.tail78c);
-    std::uint32_t const bitsX = met.tail790;
-    std::uint32_t const bitsY = met.tail794;
+    std::int32_t const globalBaseX = static_cast<std::int32_t>(met.tail788);
+    std::int32_t const globalBaseY = static_cast<std::int32_t>(met.tail78c);
+    std::uint32_t const globalBitsX = met.tail790;
+    std::uint32_t const globalBitsY = met.tail794;
     std::uint32_t const escBits = met.tail3910 & 0xffu;
+    bool const useQuadBounds = (met.version > 809u) && quadBounds != nullptr;
 
     CHuffmanTree const& treeCount = met.trees[0];
     CHuffmanTree const& treeType = met.trees[1];
@@ -329,6 +347,22 @@ std::vector<TFaceRec> CFaceFile::DecodeAllFaces(TBytes const& dat, TFaceMetInfo 
         if (fileOff < 0 || static_cast<std::size_t>(fileOff) + quadSize > dat.size())
             continue;
 
+        std::int32_t baseX = globalBaseX;
+        std::int32_t baseY = globalBaseY;
+        std::uint32_t bitsX = globalBitsX;
+        std::uint32_t bitsY = globalBitsY;
+        if (useQuadBounds) {
+            if (q >= quadBounds->size())
+                continue;
+            TFaceQuadBounds const& qb = (*quadBounds)[q];
+            if (!qb.valid)
+                continue;
+            baseX = qb.minX;
+            baseY = qb.minY;
+            bitsX = BitsRequiredToStore(static_cast<std::uint32_t>(qb.maxX - qb.minX));
+            bitsY = BitsRequiredToStore(static_cast<std::uint32_t>(qb.maxY - qb.minY));
+        }
+
         std::size_t const startByte = static_cast<std::size_t>(fileOff);
         std::int64_t const maxBits = static_cast<std::int64_t>(quadSize) * 8;
         // A face always encodes at least a type, a point count, an origin and
@@ -359,8 +393,12 @@ std::vector<TFaceRec> CFaceFile::DecodeAllFaces(TBytes const& dat, TFaceMetInfo 
                     if (dxCode == 0x3ff && escBits > 0 && escBits <= 31)
                         dxCode = reader.NextBits(escBits);
                     std::int32_t dx = static_cast<std::int32_t>(dxCode);
-                    if (reader.NextBits(1) != 0)
-                        dx = -dx;
+                    const bool readSignX = (met.version <= 809u)
+                        || (dx != 0 && rec.pointCount != 2);
+                    if (readSignX) {
+                        if (reader.NextBits(1) != 0)
+                            dx = -dx;
+                    }
 
                     std::uint32_t dyCode = treePoint.Decode(reader);
                     if (dyCode == 0x400)
@@ -368,8 +406,12 @@ std::vector<TFaceRec> CFaceFile::DecodeAllFaces(TBytes const& dat, TFaceMetInfo 
                     if (dyCode == 0x3ff && escBits > 0 && escBits <= 31)
                         dyCode = reader.NextBits(escBits);
                     std::int32_t dy = static_cast<std::int32_t>(dyCode);
-                    if (reader.NextBits(1) != 0)
-                        dy = -dy;
+                    const bool readSignY = (met.version <= 809u)
+                        || (dy != 0 && rec.pointCount != 2);
+                    if (readSignY) {
+                        if (reader.NextBits(1) != 0)
+                            dy = -dy;
+                    }
 
                     px += dx;
                     py += dy;
