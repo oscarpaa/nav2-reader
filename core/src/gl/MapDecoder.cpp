@@ -1411,18 +1411,31 @@ bool MapDecoder::Load(const std::string& path, const std::string& ttgoBifPath) {
             nav2::TBytes clineBytes = loadBuf("cline.dat");
 
             bool nodeLoaded = false;
-            if (!mapInfoBytes.empty() && !tablesBytes.empty())
+            const char* nodeSource = "none";
+            if (!mapInfoBytes.empty() && !tablesBytes.empty()) {
                 nodeLoaded = geom.Nodes().LoadNodeQuadInfoFromReadMapInfo(mapInfoBytes, tablesBytes);
-            if (!nodeLoaded && !mapInfoBytes.empty() && !cnodeBytes.empty())
+                if (nodeLoaded) nodeSource = "mapinfo+tables";
+            }
+            if (!nodeLoaded && !mapInfoBytes.empty() && !cnodeBytes.empty()) {
                 nodeLoaded = geom.Nodes().LoadNodeQuadInfoFromReadMapInfo(mapInfoBytes, cnodeBytes);
-            if (!nodeLoaded && !clineBytes.empty() && !cnodeBytes.empty())
+                if (nodeLoaded) nodeSource = "mapinfo+cnode";
+            }
+            if (!nodeLoaded && !clineBytes.empty() && !cnodeBytes.empty()) {
                 nodeLoaded = geom.Nodes().LoadNodeQuadInfoFromBuffer(clineBytes, cnodeBytes);
-            if (!nodeLoaded && !cnodeBytes.empty())
+                if (nodeLoaded) nodeSource = "cline+cnode";
+            }
+            if (!nodeLoaded && !cnodeBytes.empty()) {
                 nodeLoaded = geom.Nodes().LoadNodeQuadInfoFromBuffer(cnodeBytes, cnodeBytes);
-            if (!nodeLoaded && !clineBytes.empty())
+                if (nodeLoaded) nodeSource = "cnode+cnode";
+            }
+            if (!nodeLoaded && !clineBytes.empty()) {
                 nodeLoaded = geom.Nodes().LoadNodeQuadInfoFromBuffer(clineBytes, clineBytes);
+                if (nodeLoaded) nodeSource = "cline+cline";
+            }
             if (nodeLoaded)
-                std::cerr << "Loaded real node quad info" << std::endl;
+                std::cerr << "Loaded real node quad info from " << nodeSource << std::endl;
+            else
+                std::cerr << "No node quad info" << std::endl;
 
             // Face quad info is not required for map rendering.
         }

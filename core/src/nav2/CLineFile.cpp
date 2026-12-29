@@ -133,23 +133,45 @@ void BuildPageTables(TBytes const& meta, CData const& data,
     if (offset + kDescriptorSize * pages > meta.size())
         return;
 
+    const std::uint32_t impliedAvg = (pages > 0 && totalClineBits > 0)
+        ? static_cast<std::uint32_t>(totalClineBits / pages) : 0;
+    const std::uint32_t explicitAvg =
+        (offset >= 4) ? LoadU32(meta, offset - 4) : 0;
+    const bool useResidual =
+        (explicitAvg >= impliedAvg / 2 && explicitAvg <= impliedAvg * 2);
+
     std::int64_t cumulative = 0;
     for (std::uint32_t page = 0; page < pages; ++page) {
         std::size_t const position = offset + kDescriptorSize * page;
         std::uint32_t const raw = LoadU32(meta, position);
-        cumulative += static_cast<std::int64_t>(raw);
-        info.pageStartBits[page] = cumulative;
-        info.lineResiduals[page] = static_cast<std::uint32_t>(
-            static_cast<std::int32_t>(cumulative
-                                      - static_cast<std::int64_t>(page)
-                                            * static_cast<std::int64_t>(avgBitsPerPage)));
+        if (useResidual) {
+            const std::int64_t pageStart = static_cast<std::int64_t>(page) * avgBitsPerPage
+                                         + static_cast<std::int64_t>(static_cast<std::int32_t>(raw));
+            info.pageStartBits[page] = pageStart;
+            info.lineResiduals[page] = static_cast<std::uint32_t>(static_cast<std::int32_t>(raw));
+        } else {
+            cumulative += static_cast<std::int64_t>(raw);
+            info.pageStartBits[page] = cumulative;
+            info.lineResiduals[page] = static_cast<std::uint32_t>(
+                static_cast<std::int32_t>(cumulative
+                                          - static_cast<std::int64_t>(page)
+                                                * static_cast<std::int64_t>(avgBitsPerPage)));
+        }
         info.lineBitOffsets[page] =
             -static_cast<std::int32_t>(LoadU32(meta, position + 16) & 0x7ffffu);
+    }
+
+    for (std::uint32_t page = 0; page < pages; ++page) {
         if (page + 1 < pages) {
-            info.pageTotalBits[page] = LoadU32(meta, position + kDescriptorSize);
-        } else if (totalClineBits > static_cast<std::uint64_t>(cumulative)) {
+            const std::int64_t d = info.pageStartBits[page + 1] - info.pageStartBits[page];
+            info.pageTotalBits[page] = (d > 0)
+                ? static_cast<std::uint32_t>(std::min<std::int64_t>(d, 0xFFFFFFFF))
+                : avgBitsPerPage;
+        } else if (totalClineBits > static_cast<std::uint64_t>(
+                       std::max<std::int64_t>(0, info.pageStartBits[page]))) {
             info.pageTotalBits[page] =
-                static_cast<std::uint32_t>(totalClineBits - static_cast<std::uint64_t>(cumulative));
+                static_cast<std::uint32_t>(totalClineBits
+                    - static_cast<std::uint64_t>(std::max<std::int64_t>(0, info.pageStartBits[page])));
         } else {
             info.pageTotalBits[page] = avgBitsPerPage;
         }
