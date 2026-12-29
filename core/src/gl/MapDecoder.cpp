@@ -393,236 +393,92 @@ struct TTriangulation {
 };
 
 TTriangulation TriangulatePolygon(std::vector<MapPoint> points) {
+    constexpr float kEps = 1e-12f;
     TTriangulation result;
     CleanPolygon(points);
     if (points.size() < 3) {
         result.points = points;
         return result;
     }
-    std::vector<std::uint16_t> indices;
-
-    float area2 = 0.0f;
+    double area2 = 0.0;
     for (std::size_t i = 0; i < points.size(); ++i) {
         const MapPoint& p0 = points[i];
         const MapPoint& p1 = points[(i + 1) % points.size()];
-        area2 += p0.x * p1.y - p1.x * p0.y;
+        area2 += static_cast<double>(p0.x) * static_cast<double>(p1.y)
+               - static_cast<double>(p1.x) * static_cast<double>(p0.y);
     }
-    if (std::abs(area2) < 1e-12f) {
+    if (std::abs(area2) < kEps) {
         result.points = points;
-        result.indices = indices;
         return result;
     }
-    if (area2 < 0.0f)
+    if (area2 < 0.0)
         std::reverse(points.begin(), points.end());
 
-    std::size_t const n = points.size();
-    indices.reserve((n - 2) * 3);
+    const std::size_t n = points.size();
     std::vector<std::size_t> prev(n);
     std::vector<std::size_t> next(n);
-    std::vector<std::uint8_t> reflex(n, 0);
-    int reflexCount = 0;
     for (std::size_t i = 0; i < n; ++i) {
         prev[i] = (i + n - 1) % n;
         next[i] = (i + 1) % n;
     }
-    std::vector<std::size_t> reflexList;
-    reflexList.reserve(n);
-    for (std::size_t i = 0; i < n; ++i) {
-        const float c = Cross(points[prev[i]], points[i], points[next[i]]);
-        if (c < -1e-12f) {
-            reflex[i] = 1;
-            ++reflexCount;
-            reflexList.push_back(i);
-        }
-    }
-
-    if (reflexCount == 0) {
-        for (std::size_t i = 1; i + 1 < n; ++i) {
-            const float c = Cross(points[0], points[i], points[i + 1]);
-            if (std::abs(c) <= 1e-12f)
-                continue;
-            indices.push_back(0);
-            indices.push_back(static_cast<std::uint16_t>(i));
-            indices.push_back(static_cast<std::uint16_t>(i + 1));
-        }
-        result.points = points;
-        result.indices = std::move(indices);
-        return result;
-    }
-
-    float polyMinX = points[0].x, polyMaxX = points[0].x;
-    float polyMinY = points[0].y, polyMaxY = points[0].y;
-    for (const MapPoint& p : points) {
-        if (p.x < polyMinX) polyMinX = p.x;
-        if (p.x > polyMaxX) polyMaxX = p.x;
-        if (p.y < polyMinY) polyMinY = p.y;
-        if (p.y > polyMaxY) polyMaxY = p.y;
-    }
-    const int kGrid = (n > 1000) ? 64 : 32;
-    const float gridW = std::max(polyMaxX - polyMinX, 1e-12f);
-    const float gridH = std::max(polyMaxY - polyMinY, 1e-12f);
-    std::vector<std::vector<std::uint32_t>> grid(static_cast<std::size_t>(kGrid * kGrid));
-    auto gridCell = [&](float x, float y) -> int {
-        int gx = static_cast<int>((x - polyMinX) / gridW * kGrid);
-        int gy = static_cast<int>((y - polyMinY) / gridH * kGrid);
-        if (gx < 0) gx = 0;
-        if (gx >= kGrid) gx = kGrid - 1;
-        if (gy < 0) gy = 0;
-        if (gy >= kGrid) gy = kGrid - 1;
-        return gy * kGrid + gx;
-    };
-    auto rebuildGrid = [&]() {
-        for (auto& cell : grid)
-            cell.clear();
-        for (std::size_t u : reflexList) {
-            if (!reflex[u] || prev[u] == u)
-                continue;
-            grid[static_cast<std::size_t>(gridCell(points[u].x, points[u].y))].push_back(static_cast<std::uint32_t>(u));
-        }
-    };
-    rebuildGrid();
-
-    auto isEar = [&](std::size_t i0, std::size_t v, std::size_t i2) -> bool {
-        const MapPoint& a = points[i0];
-        const MapPoint& b = points[v];
-        const MapPoint& c = points[i2];
-        if (Cross(a, b, c) <= 1e-12f)
-            return false;
-        if (reflexCount == 0)
-            return true;
-        const float minX = std::min({a.x, b.x, c.x});
-        const float maxX = std::max({a.x, b.x, c.x});
-        const float minY = std::min({a.y, b.y, c.y});
-        const float maxY = std::max({a.y, b.y, c.y});
-        int gx0 = static_cast<int>((minX - polyMinX) / gridW * kGrid);
-        int gx1 = static_cast<int>((maxX - polyMinX) / gridW * kGrid);
-        int gy0 = static_cast<int>((minY - polyMinY) / gridH * kGrid);
-        int gy1 = static_cast<int>((maxY - polyMinY) / gridH * kGrid);
-        if (gx0 < 0) gx0 = 0;
-        if (gx1 >= kGrid) gx1 = kGrid - 1;
-        if (gy0 < 0) gy0 = 0;
-        if (gy1 >= kGrid) gy1 = kGrid - 1;
-        for (int gy = gy0; gy <= gy1; ++gy) {
-            for (int gx = gx0; gx <= gx1; ++gx) {
-                const auto& cell = grid[static_cast<std::size_t>(gy * kGrid + gx)];
-                for (std::uint32_t u32 : cell) {
-                    const std::size_t u = static_cast<std::size_t>(u32);
-                    if (!reflex[u] || u == i0 || u == v || u == i2)
-                        continue;
-                    if (prev[u] == u)
-                        continue;
-                    const MapPoint& p = points[u];
-                    if (p.x < minX || p.x > maxX || p.y < minY || p.y > maxY)
-                        continue;
-                    if (PointInTri(p, a, b, c))
-                        return false;
-                }
-            }
-        }
-        return true;
-    };
-
-    auto updateReflex = [&](std::size_t idx) {
-        if (prev[idx] == idx) {
-            if (reflex[idx]) { reflex[idx] = 0; --reflexCount; }
-            return;
-        }
-        const float c = Cross(points[prev[idx]], points[idx], points[next[idx]]);
-        const bool isReflex = c < -1e-12f;
-        if (isReflex && !reflex[idx]) {
-            reflex[idx] = 1;
-            ++reflexCount;
-            reflexList.push_back(idx);
-        } else if (!isReflex && reflex[idx]) {
-            reflex[idx] = 0;
-            --reflexCount;
-        }
-    };
-
+    std::vector<std::uint8_t> removed(n, 0);
+    std::vector<std::uint16_t> indices;
     std::size_t remaining = n;
     std::size_t v = 0;
-    std::size_t guard = 0;
-    while (remaining > 3 && guard < remaining * 2) {
-        if (prev[v] == v) {
-            v = next[v];
-            continue;
+    bool stuck = false;
+    while (remaining > 3) {
+        bool found = false;
+        std::size_t i = v;
+        for (std::size_t k = 0; k < n; ++k) {
+            if (removed[i]) { i = next[i]; continue; }
+            const std::size_t i0 = prev[i];
+            const std::size_t i2 = next[i];
+            if (Cross(points[i0], points[i], points[i2]) > kEps) {
+                bool blocked = false;
+                for (std::size_t u = 0; u < n; ++u) {
+                    if (removed[u] || u == i0 || u == i || u == i2) continue;
+                    if (PointInTri(points[u], points[i0], points[i], points[i2])) { blocked = true; break; }
+                }
+                if (!blocked) {
+                    indices.push_back(static_cast<std::uint16_t>(i0));
+                    indices.push_back(static_cast<std::uint16_t>(i));
+                    indices.push_back(static_cast<std::uint16_t>(i2));
+                    next[i0] = i2;
+                    prev[i2] = i0;
+                    removed[i] = 1;
+                    --remaining;
+                    v = i0;
+                    found = true;
+                    break;
+                }
+            }
+            i = next[i];
         }
-        const std::size_t i0 = prev[v];
-        const std::size_t i2 = next[v];
-        if (isEar(i0, v, i2)) {
-            indices.push_back(static_cast<std::uint16_t>(i0));
-            indices.push_back(static_cast<std::uint16_t>(v));
-            indices.push_back(static_cast<std::uint16_t>(i2));
-            next[i0] = i2;
-            prev[i2] = i0;
-            prev[v] = v;
-            next[v] = v;
-            --remaining;
-            if (reflex[v]) {
-                reflex[v] = 0;
-                --reflexCount;
-            }
-            updateReflex(i0);
-            updateReflex(i2);
-            if (reflexList.size() > static_cast<std::size_t>(reflexCount) * 2 + 32) {
-                std::size_t w = 0;
-                for (std::size_t r : reflexList) {
-                    if (reflex[r] && prev[r] != r)
-                        reflexList[w++] = r;
-                }
-                reflexList.resize(w);
-                rebuildGrid();
-            }
-            if (reflexCount == 0) {
-                std::size_t u = next[i0];
-                std::size_t w = next[u];
-                while (w != i0) {
-                    const float c = Cross(points[i0], points[u], points[w]);
-                    if (std::abs(c) > 1e-12f) {
-                        indices.push_back(static_cast<std::uint16_t>(i0));
-                        indices.push_back(static_cast<std::uint16_t>(u));
-                        indices.push_back(static_cast<std::uint16_t>(w));
-                    }
-                    u = w;
-                    w = next[u];
-                }
-                result.points = points;
-                result.indices = std::move(indices);
-                return result;
-            }
-            v = i0;
-            guard = 0;
-        } else {
-            v = i2;
-            ++guard;
+        if (!found) {
+            stuck = true;
+            break;
         }
     }
-
     if (remaining == 3) {
-        std::size_t v = 0;
-        while (prev[v] == v)
-            ++v;
-        std::size_t const v1 = next[v];
-        std::size_t const v2 = next[v1];
-        if (std::abs(Cross(points[v], points[v1], points[v2])) > 1e-12f) {
-            indices.push_back(static_cast<std::uint16_t>(v));
-            indices.push_back(static_cast<std::uint16_t>(v1));
-            indices.push_back(static_cast<std::uint16_t>(v2));
+        std::size_t a = 0;
+        while (removed[a]) a = (a + 1) % n;
+        std::size_t b = next[a];
+        std::size_t c = next[b];
+        if (Cross(points[a], points[b], points[c]) > kEps) {
+            indices.push_back(static_cast<std::uint16_t>(a));
+            indices.push_back(static_cast<std::uint16_t>(b));
+            indices.push_back(static_cast<std::uint16_t>(c));
         }
     }
-    if (indices.size() < (n - 2) * 3) {
-        std::vector<std::uint16_t> fan;
-        fan.reserve((n - 2) * 3);
-        for (std::size_t i = 1; i + 1 < n; ++i) {
-            if (std::abs(Cross(points[0], points[i], points[i + 1])) <= 1e-12f)
-                continue;
-            fan.push_back(0);
-            fan.push_back(static_cast<std::uint16_t>(i));
-            fan.push_back(static_cast<std::uint16_t>(i + 1));
+    if (stuck) {
+        indices.clear();
+        for (std::size_t i = 1; i + 1 < points.size(); ++i) {
+            if (std::abs(Cross(points[0], points[i], points[i + 1])) > kEps) {
+                indices.push_back(static_cast<std::uint16_t>(0));
+                indices.push_back(static_cast<std::uint16_t>(i));
+                indices.push_back(static_cast<std::uint16_t>(i + 1));
+            }
         }
-        result.points = points;
-        result.indices = std::move(fan);
-        return result;
     }
     result.points = points;
     result.indices = std::move(indices);
