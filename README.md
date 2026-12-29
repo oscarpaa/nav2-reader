@@ -1,6 +1,47 @@
 # nav2-reader
 
-This reader was produced from Ghidra sources of the NavCore 9.884 map format.
+A reader and renderer for Nav2 map data.
+
+This project was built with the help of Ghidra, based on analysis of the NavCore 9.884 map format.
+
+## Supported map versions
+
+Currently supported/tested map format versions: 770 and 810.
+
+Supported data/layers:
+
+- Roads (node/line geometry)
+- Faces (area polygons such as land/water/terrain areas)
+
+## Requirements
+
+- CMake and a C++20 compiler
+- OpenSSL (`libcrypto`)
+- GLFW3 (`pkg-config` package `glfw3`, for the desktop demo)
+- OpenGL ES (`GLESv2`/`GLESv3`)
+
+## OpenGL demo
+
+A desktop OpenGL ES 3.0 demo (`map_desktop`) renders decoded map roads and faces.
+
+Build:
+
+```sh
+mkdir -p build && cd build
+cmake ..
+make -j$(nproc)
+```
+
+Run:
+
+```sh
+map_desktop <map_path> <ttgo.bif>
+```
+
+### Iberia
+
+<!-- Add Iberia screenshot here -->
+![Iberia](docs/images/iberia.png)
 
 ## What is implemented
 
@@ -27,13 +68,26 @@ This reader was produced from Ghidra sources of the NavCore 9.884 map format.
 | `CMapGeometry.hpp` | High-level road geometry reader combining the node, line and projection layers (`TRoadSegment`, `CMapGeometry::GetNodeGeo`, `GetNodeSegments`, `ForEachSegment`). |
 | `TLaneInformation.hpp` | Lane guidance information types (`TLaneInformation`, `TLaneInfoEntry`, `TLaneSubEntry`). |
 | `CBorderFile.hpp` | Reader for the size-prefixed block table in `borders.dat`. |
-| `CFaceFile.hpp` | Reader for the `faces.dat` file header. |
+| `CCityMapFile.hpp` | Reader for `citymap.dat`. |
+| `CFaceFile.hpp` | Reader for `faces.dat` header/index and face record decoding (`TFaceRec`, `TFaceMetInfo`, quad-based decode). |
+| `CMetFile.hpp` | Reader for `.met` map metadata files. |
+| `COverviewFile.hpp` | Reader for `overview.dat`. |
+| `CQuadTree.hpp` | Quad tree structures and traversal used for node/face spatial lookup. |
+| `CAreaResolver.hpp` | Area/quad resolver for selecting node/face quads by bounds. |
 | `CHouseNumberFile.hpp` | Reader for the `housenrs.dat` file header and contents. |
 | `CCrPoiFile.hpp` | Reader for the `crpoi.dat` file header and section offsets. |
 | `CPhonemeFile.hpp` | Reader for the `cphoneme.dat` file header. |
 | `CTmcCodesFile.hpp` | Reader for the `tmccodes.dat` header and value table. |
 | `CTrafficFile.hpp` | Reader for the `traffic.dat` text file. |
 | `CProfilesFile.hpp` | Reader for the `profiles.dat` file header and contents. |
+
+### Renderer / demo
+
+| Header | Contents |
+|---|---|
+| `Camera.hpp` | Camera/view state for the map viewer. |
+| `MapDecoder.hpp` | Map decode entry point and decoded tile data structures. |
+| `MapRenderer.hpp` | OpenGL ES 3.0 renderer for tiles, roads and faces. |
 
 ### DRM and crypto
 
@@ -47,14 +101,9 @@ This reader was produced from Ghidra sources of the NavCore 9.884 map format.
 | `CMetaFile.hpp` | Decodes a `.meta` payload with its 16-byte meta code (CBlowfish CFB-64). |
 | `CRSA.hpp` | RSA public-key wrapper (`SetPublicKey`, `Encrypt`, `Verify`, `PublicDecrypt`); OpenSSL backend. |
 | `CDRM.hpp` | DRM engine: embedded public-key tables, content and certificate loading, signature verification, revocation list, encryption-parameter cache. |
-| `CDRMFileProvider.hpp` | Local file-system callbacks for `CDRM`; opens a protected file and derives its content info. |
 | `CDRMManager.hpp` | Platform DRM facade: certificates, device/machine/media ids, protected file construction. |
 | `CSessionKey.hpp` | TT Plus service session keys. |
 | `CTripEncryptionStrategy.hpp` | Trip encryption hierarchy (base strategy). |
 | `CTripEncryptionBlowFish.hpp` | Blowfish-based trip encryption. |
 | `CTripEncryptionBlowFishRSA.hpp` | Trip encryption with RSA-exported keys. |
 | `RProtectedGameFile.hpp` | Read-only DRM-protected file with a 1 KiB decrypted block cache. |
-
-The embedded RSA public-key tables live in `src/drm_public_keys.inc`. They
-are decrypted once at runtime with `CBlowfish`; afterwards every entry is a
-DER public key.
